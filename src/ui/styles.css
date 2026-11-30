@@ -1473,7 +1473,8 @@ html[data-hidden] *::after {
 }
 
 .command-status .link,
-.pane-scrolled .link {
+.pane-scrolled .link,
+.pane-attach .link {
   -webkit-appearance: none;
   appearance: none;
   flex: none;
@@ -1515,6 +1516,46 @@ html[data-hidden] *::after {
   border-bottom: 1px solid var(--line);
   font: 11px var(--mono);
   color: var(--text-2);
+}
+
+/* Files given to the session (Pane.tsx): which one goes, or which ones did not. */
+.pane-attach {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 5px 14px;
+  border-bottom: 1px solid var(--line);
+  font: 11px var(--mono);
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+
+.pane-attach.failed {
+  color: var(--red);
+}
+
+/* Files dragged over the terminal of a session: they go into its prompt where you drop them. */
+.pane-body.dropping {
+  outline: 2px dashed var(--claude);
+  outline-offset: -4px;
+}
+
+.pane-drop {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--overlay);
+  font-size: 12px;
+  color: var(--text);
+  pointer-events: none;
+  white-space: nowrap;
 }
 
 /* ——— A permission dialog answered from the box ——— */

@@ -15,5 +15,8 @@ const { startTour, showNotice } = await import('./tour.ts');
 const daemon = new DemoDaemon({ notify: (notice) => showNotice(notice) });
 // For the tests of the demo, and the curious.
 (window as unknown as { forchettaDemo: unknown }).forchettaDemo = daemon;
+// No disk here to keep a file given to a session.
+const { setAttachTransport } = await import('../ui/attach.ts');
+setAttachTransport(() => Promise.reject(new Error('not in the demo: on your computer the file goes into the folder of the session, and its path into the prompt')));
 await import('../ui/main.tsx');
 startTour(daemon);

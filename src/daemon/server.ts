@@ -28,7 +28,7 @@ import { type RateLimits, rateLimitsOf } from './limits.ts';
 // the decision of the guard as Claude Code reads it, or with an empty body (daemon/guard.ts). It applies nothing:
 // the same event comes through /forchetta/hook too.
 //
-// /api/* is for the CLI and the app, with the token of var/daemon.json. /open gives that token to a page in a browser,
+// /api/* is for the CLI and the app, with the token of var/daemon.json. /api/attach takes the bytes of a file, not JSON. /open gives that token to a page in a browser,
 // for a code of `forchetta open` (daemon/open-codes.ts).
 
 export const HOOK_PATH = '/forchetta/hook';
@@ -76,6 +76,8 @@ export interface ServerOptions {
   };
   /** The routes of the MCP server of a team: /api/crew/<route>, POST with JSON. */
   crew?: (route: string, input: Record<string, unknown>) => Promise<{ status: number; body: unknown }>;
+  /** A file given to a session from the page (/api/attach): its bytes, saved where the session reads them (daemon/attachments.ts). */
+  attach?: (agentId: string, name: string, data: Buffer) => { status: number; body: unknown };
   /** The other routes of /api/ (the commands of the CLI: teams, templates, diagnostics); undefined: not one. */
   api?: (method: string, path: string, query: URLSearchParams, input: Record<string, unknown>) => Promise<{ status: number; body: unknown } | undefined>;
   log: (message: string, level?: 'info' | 'warn' | 'error') => void;
@@ -391,6 +393,12 @@ export function createDaemonServer(options: ServerOptions): DaemonServer {
         send(res, 200, { ok: true });
         setImmediate(options.onShutdown);
         return;
+      }
+      if (url.pathname === '/api/attach' && req.method === 'POST' && options.attach) {
+        const body = await readBody(req);
+        if (!body) return send(res, 413, { ok: false, error: `larger than ${MAX_BODY / 1024 / 1024} MB` });
+        const answer = options.attach(url.searchParams.get('agent') ?? '', url.searchParams.get('name') ?? '', body);
+        return send(res, answer.status, answer.body);
       }
       if (options.api && (req.method === 'GET' || req.method === 'POST')) {
         let input: Record<string, unknown> = {};

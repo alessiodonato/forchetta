@@ -32,6 +32,15 @@ describe('what has no room in it', () => {
     expect(names(agent, store, false, false, () => {})).toEqual(['shell', 'btw…', 'compact', 'clear']);
     expect(names(agent, store, true, false, () => {})).toEqual(['1 subagent', '162 files', 'One', 'shell', 'btw…', 'compact', 'clear']);
   });
+  it('attach… when the pane can give files to the session, before the commands', () => {
+    const store = storeWith([{ id: 'shell', label: 'zsh' }]);
+    let chosen = 0;
+    const items = menuItems(agent, store, false, false, () => {}, () => chosen++);
+    expect(items.map((item) => item.name)).toEqual(['shell', 'attach…', 'btw…', 'compact', 'clear']);
+    items.find((item) => item.key === 'attach')?.run();
+    expect(chosen).toBe(1);
+    expect(names(agent, store, false, true, () => {}, () => chosen++)).toEqual(['shell']);
+  });
   it('a shell for each kind, on Windows; none with a daemon that has none', () => {
     expect(names(agent, storeWith([{ id: 'powershell', label: 'PowerShell' }, { id: 'bash', label: 'Git Bash' }]), false, false, () => {})).toEqual(['PowerShell', 'Git Bash', 'btw…', 'compact', 'clear']);
     expect(names(agent, storeWith(undefined), false, false, () => {})).toEqual(['btw…', 'compact', 'clear']);

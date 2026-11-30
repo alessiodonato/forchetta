@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { browserShell, type BrowserShellDeps } from '../src/ui/browser-shell.ts';
 import { openCodeIn } from '../src/ui/connection.ts';
-import { clipboardKey } from '../src/ui/layout.ts';
+import { clipboardKey, imagePasteKey } from '../src/ui/layout.ts';
 import { commandKey, keyText } from '../src/ui/platform.ts';
 import { ROOT } from '../src/shared/paths.ts';
 
@@ -56,6 +56,12 @@ describe('the shortcuts', () => {
     expect(clipboardKey(key({ type: 'keyup' }), false, false)).toBeUndefined();
     expect(clipboardKey(key({ altKey: true }), false, false)).toBeUndefined();
     expect(clipboardKey(key({}), false, true)).toBeUndefined();
+  });
+
+  it('an image pasted goes to Claude Code at its own key: Alt+V on Windows, Ctrl+V in WSL and on Linux', () => {
+    // As Claude Code binds chat:imagePaste: "alt+v" on Windows and in WSL, and "ctrl+v" in WSL too.
+    expect(imagePasteKey(true)).toBe('\u001bv');
+    expect(imagePasteKey(false)).toBe('\u0016');
   });
 });
 

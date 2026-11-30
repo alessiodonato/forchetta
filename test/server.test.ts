@@ -14,6 +14,7 @@ const temp = tempDir('server');
 const hooks = hooksAt(temp.dir);
 let registry: Registry;
 let shutdowns = 0;
+const attached: { agentId: string; name: string; data: string }[] = [];
 
 beforeAll(async () => {
   registry = new Registry({ settleMs: 5 });
@@ -26,6 +27,10 @@ beforeAll(async () => {
     onShutdown: () => shutdowns++,
     browser: { codes: new OpenCodes(), localhost: true },
     guard: (agent, payload) => (payload.tool_name === 'Edit' ? { decided: agent.sessionId } : undefined),
+    attach: (agentId, name, data) => {
+      attached.push({ agentId, name, data: data.toString('utf8') });
+      return { status: 200, body: { ok: true, text: `/p/.forchetta/attachments/${name}` } };
+    },
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
@@ -129,6 +134,25 @@ describe('api', () => {
     // localhost too: how a browser of Windows reaches a daemon inside WSL2. Not another port of it.
     expect((await http(port, { path: '/api/health', headers: { ...auth, origin: `http://localhost:${port}` } })).status).toBe(200);
     expect((await http(port, { path: '/api/health', headers: { ...auth, origin: `http://localhost:${port + 1}` } })).status).toBe(403);
+  });
+
+  it('takes the bytes of a file for a session, with the token and from its own page only', async () => {
+    const path = `/api/attach?agent=a-1&name=${encodeURIComponent('my notes.txt')}`;
+    expect((await http(port, { method: 'POST', path, body: 'x' })).status).toBe(401);
+    expect((await http(port, { method: 'POST', path, headers: { ...auth, origin: 'https://evil.example' }, body: 'x' })).status).toBe(403);
+    expect(attached).toEqual([]);
+    const reply = await http(port, { method: 'POST', path, headers: { ...auth, origin: `http://127.0.0.1:${port}`, 'content-type': 'application/pdf' }, body: 'the bytes' });
+    expect(reply.status).toBe(200);
+    expect(JSON.parse(reply.body)).toEqual({ ok: true, text: '/p/.forchetta/attachments/my notes.txt' });
+    expect(attached).toEqual([{ agentId: 'a-1', name: 'my notes.txt', data: 'the bytes' }]);
+  });
+
+  it('refuses a file larger than 32 MB, and never hands it on', async () => {
+    attached.length = 0;
+    const reply = await http(port, { method: 'POST', path: '/api/attach?agent=a-1&name=big.bin', headers: auth, body: 'x'.repeat(32 * 1024 * 1024 + 1) });
+    expect(reply.status).toBe(413);
+    expect(JSON.parse(reply.body)).toEqual({ ok: false, error: 'larger than 32 MB' });
+    expect(attached).toEqual([]);
   });
 
   it('registers a session of forchetta run', async () => {

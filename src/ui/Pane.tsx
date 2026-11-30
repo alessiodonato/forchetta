@@ -4,6 +4,7 @@ import { activity } from '../shared/present.ts';
 import { type Ask, CommandAsk, CommandButtons, CommandStatus } from './Commands.tsx';
 import { GuardLines } from './Guard.tsx';
 import { ArtifactsButton } from './Artifacts.tsx';
+import { carriesFiles, uploadAttachment } from './attach.ts';
 import { FilesButton } from './Files.tsx';
 import { useFold } from './fold.ts';
 import { PaneMenu } from './PaneMenu.tsx';
@@ -17,6 +18,9 @@ import { type TerminalStatus, TerminalView } from './TerminalView.tsx';
 
 // A pane of the work area: a header with the session and its state, and its terminal. The ✕ closes the pane
 // only: the session goes on, in tmux, and stays in the column on the left.
+//
+// Files go to the session from here: dropped on the terminal, chosen with "attach…", or pasted. The daemon keeps
+// them where the session reads them, and their paths go into the prompt as a paste of yours (ui/attach.ts).
 
 /** The steps of the header, as its room goes: the actions into ⋯; then what the session shows as a glyph and a number; then that too. */
 const FOLD_ACTIONS = 1;
@@ -39,6 +43,29 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Prop
   const head = useRef<HTMLElement>(null);
   const main = useRef<HTMLDivElement>(null);
   const ended = agent.state === 'ended' || status === 'ended';
+  const canAttach = !ended && agent.control.kind === 'tmux';
+  const paste = useRef<((text: string) => void) | undefined>(undefined);
+  const picker = useRef<HTMLInputElement>(null);
+  const [dropping, setDropping] = useState(false);
+  const [attaching, setAttaching] = useState<{ text: string; failed?: boolean }>();
+  /** One after the other, each path pasted when its file is saved; what fails is said, and the others go on. */
+  const attach = async (files: File[]): Promise<void> => {
+    if (!canAttach || files.length === 0) return;
+    const failed: string[] = [];
+    for (const [index, file] of files.entries()) {
+      const name = file.name || 'the image';
+      setAttaching({ text: files.length > 1 ? `Attaching ${name} (${index + 1} of ${files.length})…` : `Attaching ${name}…` });
+      try {
+        const text = await uploadAttachment(agent.id, file);
+        if (!paste.current) throw new Error('the terminal of the pane is closed');
+        paste.current(text);
+      } catch (error) {
+        failed.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+    setAttaching(failed.length > 0 ? { text: `Not attached — ${failed.join('; ')}`, failed: true } : undefined);
+  };
+  const choose = (): void => picker.current?.click();
   const fold = useFold(
     head,
     main,
@@ -82,11 +109,24 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Prop
           {fold < FOLD_ACTIONS && (
             <>
               <ShellButton agent={agent} store={store} className="pane-files" />
+              {canAttach && (
+                <button
+                  type="button"
+                  class="pane-files"
+                  title="Attach files or images: their paths go into the prompt, and Claude reads them. You can also drop them on the terminal."
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    choose();
+                  }}
+                >
+                  attach…
+                </button>
+              )}
               {!ended && <CommandButtons agent={agent} store={store} onAsk={setAsk} />}
             </>
           )}
         </div>
-        <PaneMenu agent={agent} store={store} ended={ended} hidden={fold < FOLD_ACTIONS} withShown={fold >= FOLD_SHOWN} onAsk={setAsk} />
+        <PaneMenu agent={agent} store={store} ended={ended} hidden={fold < FOLD_ACTIONS} withShown={fold >= FOLD_SHOWN} onAsk={setAsk} onAttach={canAttach ? choose : undefined} />
         <button class="pane-close" type="button" title="Close the pane: the session goes on" aria-label="Close the pane" onClick={() => onClose(agent.id)}>
           ✕
         </button>
@@ -119,7 +159,48 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Prop
           <span>or press q</span>
         </p>
       )}
-      <div class="pane-body" ref={body}>
+      {attaching && (
+        <p class={`pane-attach${attaching.failed ? ' failed' : ''}`} role="status">
+          <span>{attaching.text}</span>
+          {attaching.failed && (
+            <button type="button" class="link" onClick={() => setAttaching(undefined)}>
+              ok
+            </button>
+          )}
+        </p>
+      )}
+      <input
+        ref={picker}
+        type="file"
+        multiple
+        hidden
+        onChange={(event) => {
+          const input = event.currentTarget;
+          const files = [...(input.files ?? [])];
+          // The same file can be chosen again.
+          input.value = '';
+          void attach(files);
+        }}
+      />
+      <div
+        class={`pane-body${dropping ? ' dropping' : ''}`}
+        ref={body}
+        onDragOver={(event) => {
+          if (!canAttach || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+          if (!dropping) setDropping(true);
+        }}
+        onDragLeave={(event) => {
+          if (!body.current?.contains(event.relatedTarget as Node | null)) setDropping(false);
+        }}
+        onDrop={(event) => {
+          setDropping(false);
+          if (!canAttach || !carriesFiles(event.dataTransfer)) return;
+          event.preventDefault();
+          void attach([...(event.dataTransfer?.files ?? [])]);
+        }}
+      >
         <TerminalView
           agentId={agent.id}
           color={color}
@@ -134,7 +215,10 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Prop
           onDragStart={() => store.selectionStart(agent.id)}
           onDragEnd={(place) => store.selectionEnd(agent.id, place)}
           onSelectText={(text, place) => store.showSelection(agent.id, text, place)}
+          pasteRef={paste}
+          onPasteFiles={canAttach ? (files) => void attach(files) : undefined}
         />
+        {dropping && <p class="pane-drop">Drop to attach: the path goes into the prompt</p>}
         {selection && (
           // Over the terminal, with its coordinates: the menu opens where the mouse was let go.
           <div class="selection-layer">

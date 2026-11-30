@@ -248,6 +248,20 @@ final class Shell: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigati
         return nil
     }
 
+    /// "attach…" in a pane (an <input type="file">): the panel of macOS. The page reads the files chosen and gives them
+    /// to the session; nothing else in the page asks for files.
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.prompt = "Attach"
+        panel.message = "Files or images for the session: their paths go into the prompt"
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
     /// The window follows the theme of the page: dark, light, or the appearance of the system.
     private func applyTheme(_ theme: String, dark: Bool) {
         switch theme {

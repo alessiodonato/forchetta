@@ -1,6 +1,7 @@
 import { render } from 'preact';
 import './styles.css';
 import { App } from './App.tsx';
+import { carriesFiles } from './attach.ts';
 import { connectAttention } from './attention.ts';
 import { browserShell } from './browser-shell.ts';
 import { Connection, shell } from './connection.ts';
@@ -17,6 +18,17 @@ if (!IS_MAC) {
 
 // The theme before the first render: no flash of the dark one on a light choice.
 applyTheme(savedTheme(), false);
+
+// A file dropped where nothing takes it (the pane of a session does, the studio does): a browser would open it in place
+// of the page, and the window of Forchetta would be gone.
+window.addEventListener('dragover', (event) => {
+  if (event.defaultPrevented || !carriesFiles(event.dataTransfer)) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'none';
+});
+window.addEventListener('drop', (event) => {
+  if (carriesFiles(event.dataTransfer)) event.preventDefault();
+});
 
 const store = new Store();
 const connection = new Connection(store);

@@ -51,6 +51,7 @@ import { ptyProblem } from './pty.ts';
 import { isInteractiveCommand, readCommandLine } from './process.ts';
 import { Registry } from './registry.ts';
 import { createDaemonServer } from './server.ts';
+import { promptPath, saveAttachment } from './attachments.ts';
 import { cliApi, isFolder } from './cli-api.ts';
 import { AUTO_ACTIONS, AUTO_TICK_MS, type AutoAction, Automations } from './automations.ts';
 import { ghRunner, githubItems } from './github.ts';
@@ -1051,6 +1052,19 @@ function main(): void {
     port: () => config.port,
     recordFile: process.env.FORCHETTA_RECORD === '1' ? paths.payloads : undefined,
     log,
+    attach: (agentId, name, data) => {
+      const agent = registry.agents.get(agentId);
+      if (!agent || agent.state === 'ended' || agent.control.kind !== 'tmux') return { status: 404, body: { ok: false, error: 'the session is not there, or does not take what you type' } };
+      if (data.length === 0) return { status: 400, body: { ok: false, error: 'the file is empty' } };
+      try {
+        const saved = saveAttachment({ cwd: agent.cwd, fallback: join(paths.attachments, agent.id), name, data });
+        log(`file given to ${agent.team?.label ?? agent.project}: ${saved.path} (${data.length} bytes)`);
+        return { status: 200, body: { ok: true, path: saved.path, text: promptPath(saved.path, WINDOWS), inProject: saved.inProject } };
+      } catch (error) {
+        log(`a file for ${agent.team?.label ?? agent.project} could not be saved: ${String(error)}`, 'warn');
+        return { status: 500, body: { ok: false, error: `it could not be saved: ${error instanceof Error ? error.message : String(error)}` } };
+      }
+    },
     crew: async (route, input) =>
       templateApi(templates, route, input, (name, replaced) => {
         hub?.templatesChanged();

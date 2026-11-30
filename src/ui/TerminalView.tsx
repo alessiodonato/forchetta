@@ -6,9 +6,10 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SessionColor } from '../shared/agent.ts';
 import { linksIn } from '../shared/artifacts.ts';
 import { openLink } from './Artifacts.tsx';
+import { pastedFiles } from './attach.ts';
 import { token } from './connection.ts';
 import { GlyphFilter } from './glyphs.ts';
-import { clipboardKey, isFocusReport, takeKey } from './layout.ts';
+import { clipboardKey, imagePasteKey, isFocusReport, takeKey } from './layout.ts';
 import { markMessages } from './marks.ts';
 import { commandKey, IS_MAC, keyText } from './platform.ts';
 import type { SelectionPlace } from './store.ts';
@@ -112,16 +113,20 @@ interface Props {
   onDragStart?: () => void;
   onDragEnd?: (place: SelectionPlace) => void;
   onSelectText?: (text: string, place: SelectionPlace) => void;
+  /** Set while the terminal is open: pastes text into the prompt as you would, and gives it the keyboard. */
+  pasteRef?: { current: ((text: string) => void) | undefined };
+  /** Files pasted with no text that Claude Code does not take from the clipboard itself: the pane gives them to the session. */
+  onPasteFiles?: (files: File[]) => void;
 }
 
-export function TerminalView({ agentId, shell = false, color, hosted = false, onUse, onStatus, focusKey, onDragStart, onDragEnd, onSelectText }: Props) {
+export function TerminalView({ agentId, shell = false, color, hosted = false, onUse, onStatus, focusKey, onDragStart, onDragEnd, onSelectText, pasteRef, onPasteFiles }: Props) {
   const host = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | null>(null);
-  const callbacks = useRef({ onUse, onStatus, onDragStart, onDragEnd, onSelectText });
+  const callbacks = useRef({ onUse, onStatus, onDragStart, onDragEnd, onSelectText, onPasteFiles });
   // Dark or light, as the page: the terminal follows a change of theme while it is open.
   const [mode, setMode] = useState(resolvedTheme);
   useEffect(() => onThemeChange(setMode), []);
-  callbacks.current = { onUse, onStatus, onDragStart, onDragEnd, onSelectText };
+  callbacks.current = { onUse, onStatus, onDragStart, onDragEnd, onSelectText, onPasteFiles };
 
   useEffect(() => {
     const element = host.current;
@@ -231,16 +236,31 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
         callbacks.current.onUse();
       });
     });
-    // An image pasted with no text: Claude Code takes it from the clipboard itself, at its own ^V.
+    // An image pasted with no text, off a Mac: Claude Code takes it from the clipboard itself, at its own key, Alt+V on
+    // Windows and Ctrl+V elsewhere (in WSL it takes both). Other files, and on a Mac (⌘V) images too, are given to the
+    // session by the pane, as a file dropped on it.
     const onPaste = (event: ClipboardEvent): void => {
-      const data = event.clipboardData;
-      if (!data || data.getData('text/plain') || ![...data.items].some((item) => item.type.startsWith('image/'))) return;
+      const files = pastedFiles(event.clipboardData);
+      if (files.length === 0) return;
+      const native = !IS_MAC && files.some((file) => file.type.startsWith('image/'));
+      if (!native && !callbacks.current.onPasteFiles) return;
       event.preventDefault();
       event.stopPropagation();
-      send({ type: 'input', data: '\u0016' });
+      if (native) send({ type: 'input', data: imagePasteKey(hosted) });
+      else callbacks.current.onPasteFiles?.(files);
       callbacks.current.onUse();
     };
-    if (!IS_MAC) element.addEventListener('paste', onPaste, true);
+    element.addEventListener('paste', onPaste, true);
+    // As a paste of yours, and a space: the path of an image, pasted on its own, Claude Code makes an [Image #N], and
+    // puts it before the space also when the space comes first.
+    if (pasteRef) {
+      pasteRef.current = (text) => {
+        term.paste(text);
+        send({ type: 'input', data: ' ' });
+        term.focus();
+        callbacks.current.onUse();
+      };
+    }
     // A press, then a move beyond a few pixels, is a drag: the release may come outside the pane, so it is heard on
     // the window, in the capture phase (xterm.js handles the mouse of the terminal on its own).
     let press: { x: number; y: number; option: boolean; dragging: boolean } | undefined;
@@ -313,6 +333,7 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
       cancelAnimationFrame(frame);
       element.removeEventListener('mousedown', onPointer, true);
       element.removeEventListener('paste', onPaste, true);
+      if (pasteRef) pasteRef.current = undefined;
       window.removeEventListener('mousemove', onMove, true);
       window.removeEventListener('mouseup', onRelease, true);
       socket.onclose = null;

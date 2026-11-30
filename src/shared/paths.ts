@@ -112,6 +112,8 @@ export interface Paths {
   tmuxSocket: string;
   runDir: string;
   tmpDir: string;
+  /** The files given to a session whose folder cannot take them (daemon/attachments.ts), one folder per session. */
+  attachments: string;
   backups: string;
   payloads: string;
   tmuxConf: string;
@@ -159,6 +161,7 @@ export function pathsFor(varDir: string, root = ROOT, windows = WINDOWS): Paths 
     tmuxSocket: join(varDir, 'tmux.sock'),
     runDir: join(varDir, 'run'),
     tmpDir: join(varDir, 'tmp'),
+    attachments: join(varDir, 'attachments'),
     backups: join(varDir, 'backups'),
     payloads: join(varDir, 'payloads.jsonl'),
     tmuxConf: join(root, 'config', 'tmux.conf'),

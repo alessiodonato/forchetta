@@ -16,7 +16,7 @@ interface Item {
 }
 
 /** What the menu has: the actions, and, when they are folded too, what the session has to show. */
-export function menuItems(agent: Agent, store: Store, withShown: boolean, ended: boolean, onAsk: (ask: Ask) => void): Item[] {
+export function menuItems(agent: Agent, store: Store, withShown: boolean, ended: boolean, onAsk: (ask: Ask) => void, onAttach?: () => void): Item[] {
   const items: Item[] = [];
   if (withShown) {
     const subagents = agent.subagents?.length ?? 0;
@@ -27,6 +27,7 @@ export function menuItems(agent: Agent, store: Store, withShown: boolean, ended:
   }
   if (agent.cwd) for (const kind of store.state.shellKinds ?? []) items.push({ key: `shell ${kind.id}`, name: (store.state.shellKinds?.length ?? 0) > 1 ? kind.label : 'shell', what: 'a plain terminal in its folder', run: () => store.openShell(agent.id, kind.id) });
   if (ended) return items;
+  if (onAttach) items.push({ key: 'attach', name: 'attach…', what: 'files or images: their paths go into the prompt', run: onAttach });
   items.push(
     { key: 'btw', name: 'btw…', what: 'a side question, kept out of the conversation', run: () => onAsk('btw') },
     { key: 'compact', name: 'compact', what: 'summarizes the conversation, frees context', run: () => store.command(agent.id, 'compact') },
@@ -36,7 +37,7 @@ export function menuItems(agent: Agent, store: Store, withShown: boolean, ended:
 }
 
 /** Hidden, it is still here: the header is measured with nothing folded each time its labels change, and an open menu must stay. */
-export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk }: { agent: Agent; store: Store; withShown: boolean; ended: boolean; hidden: boolean; onAsk: (ask: Ask) => void }) {
+export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk, onAttach }: { agent: Agent; store: Store; withShown: boolean; ended: boolean; hidden: boolean; onAsk: (ask: Ask) => void; onAttach?: () => void }) {
   const [place, setPlace] = useState<ReturnType<typeof menuPlace>>();
   // As it was when it opened: the header folds and unfolds to be measured, and the menu must not change under the pointer.
   const [all, setAll] = useState(false);
@@ -74,7 +75,7 @@ export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk }: { ag
     event.stopPropagation();
   };
 
-  const items = menuItems(agent, store, open ? all : withShown, ended, onAsk);
+  const items = menuItems(agent, store, open ? all : withShown, ended, onAsk, onAttach);
   // An ended session with nothing to show.
   if (items.length === 0) return null;
 

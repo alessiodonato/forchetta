@@ -131,6 +131,13 @@ export function clipboardKey(event: { type: string; key: string; shiftKey: boole
   return key === 'c' && selected ? 'copy' : undefined;
 }
 
+/**
+ * The key at which Claude Code takes an image from the clipboard itself (its chat:imagePaste): Alt+V on Windows, where
+ * Ctrl+V is the paste of the terminal, and Ctrl+V elsewhere; in WSL it takes both. `windows`: the session runs on
+ * Windows itself, with no WSL in between.
+ */
+export const imagePasteKey = (windows: boolean): string => (windows ? '\u001bv' : '\u0016');
+
 /** Shift+Enter becomes a new line in the prompt of Claude Code (ESC and Enter, as Option+Enter in a terminal). */
 export function keyInput(event: { type: string; key: string; shiftKey: boolean; altKey: boolean; ctrlKey: boolean; metaKey: boolean }): string | undefined {
   if (event.type === 'keydown' && event.key === 'Enter' && event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey) return '\u001b\r';

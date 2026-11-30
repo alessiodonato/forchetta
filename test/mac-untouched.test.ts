@@ -25,8 +25,9 @@ afterAll(() => temp.cleanup());
 
 describe('on a Mac', () => {
   it('the page talks only to 127.0.0.1, with the policy it had', () => {
+    // Plus the HTTP of the daemon itself, for the files given to a session (/api/attach): nothing else.
     expect(contentSecurityPolicy(47821)).toBe(
-      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ws://127.0.0.1:47821; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src http://127.0.0.1:47821 ws://127.0.0.1:47821; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
     );
     expect(isOwnOrigin('http://127.0.0.1:47821', 47821)).toBe(true);
     expect(isOwnOrigin('http://localhost:47821', 47821)).toBe(false);

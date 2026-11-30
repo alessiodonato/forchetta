@@ -88,7 +88,7 @@ describe('the page', () => {
     const page = await http(port, { path: '/' });
     expect(page.status).toBe(200);
     expect(page.headers['content-security-policy']).toContain("default-src 'none'");
-    expect(page.headers['content-security-policy']).toContain(`connect-src ws://127.0.0.1:${port};`);
+    expect(page.headers['content-security-policy']).toContain(`connect-src http://127.0.0.1:${port} ws://127.0.0.1:${port};`);
     expect((await http(port, { path: '/app.js' })).headers['content-type']).toContain('text/javascript');
     expect((await http(port, { path: '/../secret.txt' })).status).toBe(404);
     expect((await http(port, { path: '/%2e%2e/secret.txt' })).status).toBe(404);

@@ -25,7 +25,9 @@ export function contentSecurityPolicy(port: number, browser?: { localhost: boole
     "img-src 'self' data:",
     // The font of the terminals, from dist/ui/fonts.
     "font-src 'self'",
-    `connect-src ${browser ? "'self' " : ''}ws://127.0.0.1:${port}${browser?.localhost ? ` ws://localhost:${port}` : ''}`,
+    // The daemon only: its WebSocket, and its HTTP for the files given to a session (/api/attach), which in a browser
+    // is the address of the page ('self', also at localhost in WSL).
+    `connect-src ${browser ? "'self' " : `http://127.0.0.1:${port} `}ws://127.0.0.1:${port}${browser?.localhost ? ` ws://localhost:${port}` : ''}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
