@@ -346,14 +346,14 @@ jobs:
           $settings = Get-Content -Raw (Join-Path $userHome '.claude\settings.json')
           if ($settings -notmatch 'forchetta-node/node\.exe' -or $settings -match 'node-v22\.0\.0') { throw "again: $settings" }
 
-      # Who has a beta before: its installer and its setup, its daemon at work, and this one over them. The first one named a
-      # Node.js in a folder of its version.
-      - name: An update from the betas before
+      # Who has a version before, the betas and the first one for all: its installer and its setup, its daemon at work, and
+      # this one over them. The first one named a Node.js in a folder of its version.
+      - name: An update from the versions before
         run: |
           $ErrorActionPreference = 'Stop'
           $version = [regex]::Match((Get-Content -Raw release\install.ps1), "PinnedVersion = '([^']+)'").Groups[1].Value
           $others = (($env:Path -split ';') | Where-Object { $_ -and -not (Test-Path (Join-Path $_ 'node.exe')) }) -join ';'
-          foreach ($before in '0.13.0-beta.2', '0.13.0-beta.3', '0.13.0-beta.4', '0.13.0-beta.5', '0.13.0-beta.6', '0.13.0-beta.7', '0.13.0-beta.8') {
+          foreach ($before in '0.13.0-beta.2', '0.13.0-beta.3', '0.13.0-beta.4', '0.13.0-beta.5', '0.13.0-beta.6', '0.13.0-beta.7', '0.13.0-beta.8', '0.13.0') {
             $userHome = Join-Path $env:RUNNER_TEMP "home-from-$before"
             New-Item -ItemType Directory -Force $userHome | Out-Null
             $env:USERPROFILE = $userHome
