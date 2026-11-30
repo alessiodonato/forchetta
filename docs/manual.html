@@ -254,7 +254,7 @@ forchetta setup</pre>
         <h3>What differs from a Mac, everywhere</h3>
         <ul>
           <li><strong>The window has a profile of its own</strong> in Edge, Chrome, Chromium or Brave, without your extensions, which could read the terminals. With another browser the page opens in the usual one, and <code>forchetta open</code> says so.</li>
-          <li>The shortcuts are with <kbd>Ctrl</kbd> in place of <kbd>⌘</kbd>. Inside a terminal they go to Claude Code, except <kbd>Ctrl</kbd><kbd>V</kbd>, which pastes; <kbd>Ctrl</kbd>-click opens a link. In a tab of the browser, instead of the window <code>forchetta open</code> makes, the browser keeps some of them for itself (<kbd>Ctrl</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>W</kbd>).</li>
+          <li>The shortcuts are with <kbd>Ctrl</kbd> in place of <kbd>⌘</kbd>. Inside a terminal they go to Claude Code, except <kbd>Ctrl</kbd><kbd>V</kbd>, which pastes (an image too: Forchetta hands it to Claude Code at its own key, <kbd>Alt</kbd><kbd>V</kbd> on Windows); <kbd>Ctrl</kbd>-click opens a link. In a tab of the browser, instead of the window <code>forchetta open</code> makes, the browser keeps some of them for itself (<kbd>Ctrl</kbd><kbd>N</kbd>, <kbd>Ctrl</kbd><kbd>W</kbd>).</li>
           <li>There is no app: no menu bar, no shortcut from any program, and <code>forchetta daemon keepalive</code> is only on a Mac.</li>
           <li>The data is in <code>~/.local/share/forchetta</code>.</li>
         </ul>
@@ -356,6 +356,15 @@ forchetta setup</pre>
           <li>It ends with its pane, as a window of the Terminal does: when something runs in it, the pane asks first. <code>exit</code> closes it too. A fifth session never takes its pane.</li>
           <li>Reloading the page keeps it. Stopping the daemon, or updating Forchetta, ends it.</li>
           <li>A <code>claude</code> started in it is a session as any you start in a terminal: read only.</li>
+        </ul>
+
+        <h3 id="attach">Files and images</h3>
+        <p>Drop files on the terminal of a session, or choose them with <span class="ui">attach…</span> in the header of its pane: their paths go into the prompt, as when you drop a file on the Terminal, and you write the rest of the message. Claude Code makes the path of an image an <span class="ui">[Image #1]</span>; any other file, a PDF or a log, Claude reads when you ask.</p>
+        <ul>
+          <li>A page has the bytes of a file, not its place on the disk: Forchetta keeps a copy in the folder of the session, in <code>.forchetta/attachments/</code>, so Claude reads it without asking. A <code>.gitignore</code> of its own keeps that folder out of git, and a copy goes a week later. Where the folder cannot be written, the copy is in the data of Forchetta, and Claude asks before it reads it.</li>
+          <li>Up to 32 MB a file. The pane says which file goes, and which did not.</li>
+          <li>An image in the clipboard goes to Claude Code as in the Terminal, with <kbd>Ctrl</kbd><kbd>V</kbd>. On a Mac <kbd>⌘</kbd><kbd>V</kbd> works too: the image goes as a dropped file.</li>
+          <li>A file dropped anywhere else in the window is left alone: it never opens in place of the page.</li>
         </ul>
 
         <h3 id="selection">Ask about a selection</h3>
