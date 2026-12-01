@@ -87,15 +87,24 @@ export function keepsWorktree(capture: string): boolean {
  * first line of the menu, whatever it is).
  */
 export function restartOffer(capture: string): 'newer' | 'same' | undefined {
+  const what = /^\/restart\s{2,}(\S.*)$/.exec(menuChoice(capture, false) ?? '')?.[1];
+  if (what === undefined) return undefined;
+  if (/^Restart on v?\d+\./.test(what)) return 'newer';
+  if (/^Restart Claude Code/.test(what)) return 'same';
+  return undefined;
+}
+
+/**
+ * The chosen line of the menu under the input box ("❯ /deep-research  [dynamic workflow] …"), without the "❯";
+ * undefined with no menu there. Below the box only: the conversation above it can hold any text. Its runs of spaces
+ * become one unless asked to keep them.
+ */
+export function menuChoice(capture: string, squeeze = true): string | undefined {
   const lines = capture.split('\n').map(plain);
-  // Below the input box only: the conversation above it can hold any text.
   const box = lines.findLastIndex((line) => RULE.test(line.trim()));
   for (const line of box < 0 ? [] : lines.slice(box + 1)) {
-    const what = /^\s*❯\s*\/restart\s{2,}(\S.*)$/.exec(line)?.[1];
-    if (what === undefined) continue;
-    if (/^Restart on v?\d+\./.test(what)) return 'newer';
-    if (/^Restart Claude Code/.test(what)) return 'same';
-    return undefined;
+    const chosen = /^\s*❯\s*(\S.*)$/.exec(line)?.[1];
+    if (chosen !== undefined) return squeeze ? chosen.replace(/\s+/g, ' ') : chosen;
   }
   return undefined;
 }

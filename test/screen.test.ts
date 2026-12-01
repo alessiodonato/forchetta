@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { readPromptBox, restartAnswer, restartOffer, restartWorked, screenShows } from '../src/daemon/screen.ts';
+import { menuChoice, readPromptBox, restartAnswer, restartOffer, restartWorked, screenShows } from '../src/daemon/screen.ts';
 
 // Screens of Claude Code 2.1.322 captured with `tmux capture-pane -p -e` during the tests of Phase 4.
 const screen = (name: string): string => readFileSync(join(import.meta.dirname, 'fixtures', 'screens', `${name}.txt`), 'utf8');
@@ -66,6 +66,14 @@ describe('/restart on screen', () => {
     // The same words above the box are of the conversation.
     expect(restartOffer(['  ❯ /restart     Restart on 2.1.331 and keep this session', RULE, '❯ /restart', RULE, '  footer'].join('\n'))).toBeUndefined();
     expect(restartOffer('')).toBeUndefined();
+  });
+
+  it('says which line of the menu is chosen, below the box only', () => {
+    expect(menuChoice(screen('restart-menu'))).toMatch(/^\/restart Restart on \S+ and keep this session$/);
+    expect(menuChoice(menu('  ❯ /deep-research     [dynamic workflow] Deep research', '    /restart     Restart on 2.1.331 and keep this session'))).toBe('/deep-research [dynamic workflow] Deep research');
+    expect(menuChoice(menu('  footer'))).toBeUndefined();
+    expect(menuChoice(['  ❯ /restart     Restart on 2.1.331 and keep this session', RULE, '❯ /restart', RULE, '  footer'].join('\n'))).toBeUndefined();
+    expect(menuChoice('')).toBeUndefined();
   });
 
   it('is answered under it, also on more lines: the last answer counts', () => {

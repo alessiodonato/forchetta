@@ -6,7 +6,7 @@ import type { Agent, CommandKind, CommandStatus, QueuedCommand } from '../shared
 import type { TmuxCommand, TmuxResult } from '../shared/tmux.ts';
 import type { Registry } from './registry.ts';
 import type { SessionFile } from './claude-agents.ts';
-import { keepsWorktree, readPromptBox, restartAnswer, restartOffer, restartWorked, screenShows } from './screen.ts';
+import { keepsWorktree, menuChoice, readPromptBox, restartAnswer, restartOffer, restartWorked, screenShows } from './screen.ts';
 import type { HookPayload } from './state.ts';
 
 // The commands of the box: /btw <question>, /compact, /clear; and the requests of a team of agents, which go in
@@ -134,6 +134,19 @@ function showsRequest(typed: string, text: string): boolean {
 const hexBytes = (text: string): string[] => Buffer.from(text, 'utf8').toString('hex').match(/../g) ?? [];
 
 const sameText = (a: string, b: string): boolean => a.replace(/\s+/g, '') === b.replace(/\s+/g, '');
+
+/**
+ * Why a /restart was not sent, from what the menu under the prompt chose. known: Claude Code itself does not offer it
+ * there, nothing else went wrong, and the others can go on. A process can lack /restart while a new one of the same
+ * version has it (seen with 2.1.332 on 01/12/2026, in sessions open for three days; the command is behind a flag).
+ */
+export function restartMissing(offer: 'same' | undefined, choice: string | undefined): { why: string; known: boolean } {
+  if (offer === 'same') return { why: 'Claude Code offers it no newer version', known: true };
+  if (choice === undefined) return { why: 'no menu under its prompt to choose /restart from: is the pane too small?', known: false };
+  const first = choice.split(' ')[0]!;
+  if (first === '/restart') return { why: `the /restart of its menu is another command: "${choice.slice(0, 80)}"`, known: false };
+  return { why: `no /restart in its menu, which starts with ${first}: exit and reopen the session`, known: true };
+}
 
 function waitReason(agent: Agent): string {
   switch (agent.state) {
@@ -713,15 +726,19 @@ export class Commander {
       }
       const answerBefore = command.kind === 'restart' ? restartAnswer(await this.capture(pane)) : undefined;
       if (command.kind === 'restart') {
-        let offer = restartOffer(await this.capture(pane));
+        let menu = await this.capture(pane);
+        let offer = restartOffer(menu);
         if (!offer) {
           await this.sleep(this.options.pasteSettleMs ?? 1000);
-          offer = restartOffer(await this.capture(pane));
+          menu = await this.capture(pane);
+          offer = restartOffer(menu);
         }
         if (offer !== 'newer') {
           const out = await this.emptyPrompt(pane, text);
-          const why = offer === 'same' ? 'Claude Code offers it no newer version' : 'Claude Code offers it no /restart (a version without it, or a pane too small to show its menu)';
-          return this.finish(agent, command, 'fallito', out ? why : `${why}; "/restart" is still in its prompt`, offer === 'same');
+          const choice = menuChoice(menu);
+          if (offer !== 'same') this.options.log(`/restart for ${agent.project}: ${choice === undefined ? 'no menu under the prompt' : `the menu chose ${JSON.stringify(choice.slice(0, 200))}`}`);
+          const { why, known } = restartMissing(offer, choice);
+          return this.finish(agent, command, 'fallito', out ? why : `${why}; "/restart" is still in its prompt`, known && out);
         }
       }
       await tmux.run('send-keys', ['-t', pane, 'Enter']);

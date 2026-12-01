@@ -655,16 +655,22 @@ describe('/restart, on the Claude Code installed', () => {
     expect(registry.agents.get(A)!.version).toBe('2.1.331');
   });
 
-  it('is never sent when the menu offers something else: the prompt is emptied', async () => {
-    for (const menu of ['  ❯ /deep-research     Deep research', '  ❯ /restart     Restart the dev server', undefined]) {
+  it('is never sent when the menu offers something else: the prompt is emptied, and the log says what the menu chose', async () => {
+    const cases = [
+      // Claude Code shows no /restart in this session: said as a refusal, the others go on.
+      { menu: '  ❯ /deep-research     [dynamic workflow] Deep research', refused: true, reason: 'no /restart in its menu, which starts with /deep-research: exit and reopen the session', log: 'the menu chose "/deep-research [dynamic workflow] Deep research"' },
+      { menu: '  ❯ /restart     Restart the dev server', refused: false, reason: 'the /restart of its menu is another command: "/restart Restart the dev server"', log: 'the menu chose "/restart Restart the dev server"' },
+      { menu: undefined, refused: false, reason: 'no menu under its prompt to choose /restart from: is the pane too small?', log: 'no menu under the prompt' },
+    ];
+    for (const { menu, refused, reason, log } of cases) {
       restartSetup();
       tmux.menu = () => menu;
       commander.enqueueRestart(A);
       await settle();
       expect(tmux.enters).toEqual([]);
       expect(tmux.panes.get('%1')!.input).toBe('');
-      expect(last()).toMatchObject({ status: 'fallito', refused: false });
-      expect(last()!.reason).toContain('offers it no /restart');
+      expect(last()).toMatchObject({ status: 'fallito', refused, reason });
+      expect(logs).toContain(`/restart for ${registry.agents.get(A)!.project}: ${log}`);
     }
     // Already on the version installed: said as a refusal, nothing to wait for.
     restartSetup();
