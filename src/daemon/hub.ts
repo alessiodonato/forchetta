@@ -16,6 +16,7 @@ import type { QuickPrompt } from '../shared/prompts.ts';
 import type { SkillInfo } from '../shared/skills.ts';
 import type { SystemInfo } from '../shared/system.ts';
 import type { FolderList } from './folder-list.ts';
+import type { CustomAgents } from '../shared/custom-agents.ts';
 import { isLocalHost, isOwnOrigin } from './origin.ts';
 import type { UpdateInfo } from '../shared/updates.ts';
 
@@ -69,6 +70,8 @@ export type ServerMessage =
   | { type: 'folderChosen'; now: number; path: string }
   /** The folders inside a folder, for the panel of the page that chooses one (listFolders). */
   | ({ type: 'folders'; now: number } & FolderList)
+  /** The agents of .claude/agents a new session in a folder can run as, for the panel that asked (listCustomAgents). */
+  | ({ type: 'customAgents'; now: number } & CustomAgents)
   /** How a change of a team went (a member added, taken away, → / ⇄), or a template saved: for the window that asked. */
   | { type: 'crewEdited'; now: number; ok: boolean; crewId?: string; action: string; error?: string }
   /** The teams of agents, after one was created. */
@@ -142,7 +145,7 @@ export type ClientMessage =
   | { type: 'files'; agentId: string }
   /** The transcript of a subagent of a session, by its key (shared/present.ts, subagentKey). */
   | { type: 'subagent'; agentId: string; key: string }
-  | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean }
+  | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean; agent?: string }
   | { type: 'team'; agentId: string; team: unknown }
   /** A new team of agents, as the panel writes it (shared/crew.ts checks it). */
   | { type: 'createCrew'; spec: unknown }
@@ -200,6 +203,8 @@ export type ClientMessage =
   | { type: 'chooseFolder'; folder?: string }
   /** The folders inside a folder: where there is no panel of macOS, the page has its own. */
   | { type: 'listFolders'; folder?: string }
+  /** The agents of .claude/agents for a folder, as the panel of a new session has it written. */
+  | { type: 'listCustomAgents'; folder: string }
   /** Run `claude update`, or hide the line of the last one. */
   | { type: 'claudeUpdate'; action: 'run' | 'dismiss' };
 
@@ -230,7 +235,7 @@ export interface HubOptions {
   /** Name, group and role of a session, from its box. */
   onTeam?: (agentId: string, team: unknown) => void;
   /** A new session from the app: a folder and a first prompt. */
-  onSpawn?: (input: { cwd: string; prompt?: string; model?: unknown; mode?: unknown; worktree?: unknown }) => Promise<{ ok: true; agentId: string } | { ok: false; error: string }>;
+  onSpawn?: (input: { cwd: string; prompt?: string; model?: unknown; mode?: unknown; worktree?: unknown; agent?: unknown }) => Promise<{ ok: true; agentId: string } | { ok: false; error: string }>;
   /** A new team of agents: its sessions start, then it is kept. */
   onCreateCrew?: (spec: unknown) => Promise<{ ok: boolean; crewId?: string; agentIds?: string[]; error?: string }>;
   /** The teams of agents, for the page. */
@@ -277,6 +282,8 @@ export interface HubOptions {
   onChooseFolder?: (folder: string | undefined) => Promise<string | undefined>;
   /** The folders inside a folder, for the panel of the page. */
   onListFolders?: (folder: string | undefined) => FolderList;
+  /** The agents a new session in a folder can run as (claude --agent). */
+  onListCustomAgents?: (folder: string) => CustomAgents;
   /** A request from you to a team. */
   onCrewRequest?: (crewId: string, to: string[], text: string) => { ok: true; n: number } | { ok: false; error: string };
   /** The changes of a session, read when its panel opens. */
@@ -422,6 +429,7 @@ export class Hub {
             model: message.model,
             mode: message.mode,
             worktree: message.worktree,
+            agent: message.agent,
           }).then(
             (result) => this.send(ws, { type: 'spawned', now: Date.now(), ...result }),
             (error: unknown) => this.send(ws, { type: 'spawned', now: Date.now(), ok: false, error: String(error) }),
@@ -532,6 +540,8 @@ export class Hub {
           );
         } else if (message.type === 'listFolders' && this.options.onListFolders) {
           this.send(ws, { type: 'folders', now: Date.now(), ...this.options.onListFolders(typeof message.folder === 'string' ? message.folder.slice(0, 4096) : undefined) });
+        } else if (message.type === 'listCustomAgents' && typeof message.folder === 'string' && this.options.onListCustomAgents) {
+          this.send(ws, { type: 'customAgents', now: Date.now(), ...this.options.onListCustomAgents(message.folder.slice(0, 4096)) });
         } else if (message.type === 'crewThread' && typeof message.crewId === 'string' && this.options.crewThread) {
           const requests = this.options.crewThread(message.crewId);
           const reviews = this.options.crewReviews?.(message.crewId);

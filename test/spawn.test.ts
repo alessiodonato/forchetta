@@ -46,6 +46,9 @@ describe('the command of the pane', () => {
     expect(claudeArgs({ model: 'gpt' })).toHaveProperty('error');
     expect(claudeArgs({ mode: 'bypassPermissions' })).toHaveProperty('error');
     expect(claudeArgs({ worktree: '../fuori' })).toHaveProperty('error');
+    expect(claudeArgs({ agent: 'tax-advisor', model: 'sonnet' })).toEqual({ args: ['--model', 'sonnet', '--agent', 'tax-advisor'] });
+    expect(claudeArgs({ agent: '' })).toEqual({ args: [] });
+    for (const agent of ['plugin:reviewer', 'my agent', "it's", '-x', 42]) expect(claudeArgs({ agent })).toEqual({ error: 'invalid agent name' });
   });
 });
 

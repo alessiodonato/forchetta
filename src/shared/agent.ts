@@ -416,6 +416,8 @@ export interface Agent {
   name?: string;
   kind?: 'interactive' | 'background';
   model?: string;
+  /** The agent of .claude/agents it runs as (claude --agent): chosen in the panel that started it, or told by its SessionStart. */
+  customAgent?: string;
   control: Control;
   state: AgentState;
   waiting?: Waiting;

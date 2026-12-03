@@ -3391,6 +3391,10 @@ header.top .view-switch button:not(.on):hover {
   color: var(--text);
 }
 
+.spawn-option select.spawn-agent {
+  max-width: 200px;
+}
+
 .spawn-option input[type='checkbox'] {
   accent-color: var(--text-2);
 }

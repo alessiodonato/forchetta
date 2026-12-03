@@ -3,9 +3,10 @@ import { existsSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { userInfo } from 'node:os';
 import { basename, dirname, fromGitBash, fromOutside, homedir, isAbsolute, join, resolve } from '../shared/fspath.ts';
 import { envFileText, hostEnv, paneEnv } from '../cli/pane-env.ts';
-import type { TeamInfo } from '../shared/agent.ts';
+import type { Agent, TeamInfo } from '../shared/agent.ts';
 import { type AgentTools, sessionTools } from '../shared/agent-tools.ts';
 import { MODELS, MODES, TEAM_MCP, TEMPLATE_TOOLS, TEMPLATE_TOOLS_ALLOWED } from '../shared/crew.ts';
+import { CUSTOM_AGENT_NAME } from '../shared/custom-agents.ts';
 import { type TeamMcpServer, writeMcpConfig } from '../shared/mcp-config.ts';
 import { ensurePrivateDir, paths } from '../shared/paths.ts';
 import { fromWindowsPath, PLATFORM, type Platform } from '../shared/platform.ts';
@@ -36,6 +37,8 @@ export interface SpawnChoices {
   worktree?: unknown;
   /** A conversation to go on with (claude --resume): the session id of Claude Code. */
   resume?: unknown;
+  /** An agent of .claude/agents to run as (claude --agent): its name. */
+  agent?: unknown;
 }
 
 /** The arguments of claude for the choices of the panel, or the reason one is not valid. */
@@ -48,6 +51,10 @@ export function claudeArgs(choices: SpawnChoices): { args: string[] } | { error:
   if (choices.mode !== undefined && choices.mode !== '') {
     if (!(MODES as readonly unknown[]).includes(choices.mode)) return { error: 'invalid permission mode' };
     args.push('--permission-mode', String(choices.mode));
+  }
+  if (choices.agent !== undefined && choices.agent !== '') {
+    if (typeof choices.agent !== 'string' || !CUSTOM_AGENT_NAME.test(choices.agent)) return { error: 'invalid agent name' };
+    args.push('--agent', choices.agent);
   }
   if (choices.resume !== undefined && choices.resume !== '') {
     if (typeof choices.resume !== 'string' || !SESSION_ID.test(choices.resume)) return { error: 'invalid conversation to resume' };
@@ -174,14 +181,12 @@ export async function spawnSession(options: SpawnOptions, input: { cwd: unknown;
   }
   if (own.disallowed.length > 0) env.FORCHETTA_DISALLOWED_TOOLS = own.disallowed.join('\n');
   if (own.strict) env.FORCHETTA_STRICT_MCP = '1';
-  if (tmux instanceof HostSessions) return spawnOnHost(options, tmux, { id, session, cwd, claude, args: chosen.args, env, prompt, worktree: Boolean(input.worktree) }, extras);
+  const customAgent = typeof input.agent === 'string' && input.agent ? input.agent : undefined;
+  if (tmux instanceof HostSessions) return spawnOnHost(options, tmux, { id, session, cwd, claude, args: chosen.args, env, prompt, worktree: Boolean(input.worktree), customAgent }, extras);
   writeFileSync(envFile, envFileText(env), { mode: 0o600 });
 
   const agent = registry.register({ id, cwd, tmuxSession: session });
-  if (extras.team) {
-    agent.team = { ...extras.team };
-    registry.touch(agent);
-  }
+  placeNew(registry, agent, extras, customAgent);
   const created = await tmux.run('new-session', ['-d', '-s', session, '-c', cwd, '-x', '200', '-y', '50', '--', '/bin/sh', paths.execScript, envFile, '--', ...command]);
   if (created.code !== 0) {
     rmSync(envFile, { force: true });
@@ -192,6 +197,14 @@ export async function spawnSession(options: SpawnOptions, input: { cwd: unknown;
   if (gone) return gone;
   log(`new session from the app: ${basename(cwd)} (${session})${chosen.args.length ? ` ${chosen.args.join(' ')}` : ''}${prompt ? ', with a first prompt' : ''}`);
   return { ok: true, agentId: id };
+}
+
+/** What a new session is before its first hook: its place in a team, the agent it runs as. */
+function placeNew(registry: Registry, agent: Agent, extras: SpawnExtras, customAgent: string | undefined): void {
+  if (!extras.team && !customAgent) return;
+  if (extras.team) agent.team = { ...extras.team };
+  if (customAgent) agent.customAgent = customAgent;
+  registry.touch(agent);
 }
 
 /**
@@ -230,16 +243,13 @@ async function watchStart(options: SpawnOptions, id: string, session: string, cw
 async function spawnOnHost(
   options: SpawnOptions,
   sessions: HostSessions,
-  start: { id: string; session: string; cwd: string; claude: string; args: string[]; env: Record<string, string>; prompt: string; worktree: boolean },
+  start: { id: string; session: string; cwd: string; claude: string; args: string[]; env: Record<string, string>; prompt: string; worktree: boolean; customAgent?: string },
   extras: SpawnExtras,
 ): Promise<SpawnResult> {
   const { registry, log } = options;
   const { env, args } = claudeStart(start.args, start.env);
   const agent = registry.register({ id: start.id, cwd: start.cwd, tmuxSession: start.session });
-  if (extras.team) {
-    agent.team = { ...extras.team };
-    registry.touch(agent);
-  }
+  placeNew(registry, agent, extras, start.customAgent);
   const started = await sessions.start({ session: start.session, agentId: start.id, file: start.claude, args, cwd: start.cwd, env: hostEnv(env, start.session), cols: 200, rows: 50 });
   if ('error' in started) {
     log(`new session in ${start.cwd} not started: ${started.error}`, 'warn');

@@ -143,6 +143,8 @@ export function applyHook(agent: Agent, payload: HookPayload, now: number): void
         agent.sessionId = payload.session_id;
       }
       if (payload.model) agent.model = payload.model;
+      // Started with --agent: Claude Code says which; a subagent has its agent_id too.
+      if (payload.agent_type && !payload.agent_id) agent.customAgent = payload.agent_type.slice(0, 100);
       agent.pendingSwitchAt = undefined;
       agent.refusedPrompt = undefined;
       if (payload.source === 'compact') {

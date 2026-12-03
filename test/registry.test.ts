@@ -50,6 +50,17 @@ describe('a session of forchetta run', () => {
     expect(agent.state).toBe('idle');
   });
 
+  it('knows the agent of .claude/agents it runs as from its SessionStart, not from a subagent', () => {
+    fresh();
+    registry.register({ id: AGENT, cwd: CWD, tmuxSession: 'fk-3f2b8c1e' });
+    registry.hook(ev('SessionStart', { source: 'startup', agent_type: 'secretary' }), { agentId: AGENT, pid: 4242, pane: '%3' });
+    const agent = registry.agents.get(AGENT)!;
+    expect(agent.customAgent).toBe('secretary');
+    registry.hook(ev('PreToolUse', { tool_name: 'Read', tool_input: { file_path: '/x' }, agent_id: 'a1', agent_type: 'Explore' }));
+    registry.hook(ev('SessionStart', { source: 'compact' }));
+    expect(agent.customAgent).toBe('secretary');
+  });
+
   it('follows a turn with a permission dialog', () => {
     started();
     const agent = registry.agents.get(AGENT)!;

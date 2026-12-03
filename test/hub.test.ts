@@ -53,6 +53,7 @@ beforeAll(async () => {
       return folder === '~/cancel' ? undefined : '/Users/you/projects/shop';
     },
     onListFolders: (folder) => ({ path: folder ?? '/home/you', folders: ['shop'], places: [{ label: 'home', path: '/home/you' }] }),
+    onListCustomAgents: (folder) => ({ asked: folder, agents: folder === '~/shop' ? [{ name: 'secretary', description: 'Keeps the diary', scope: 'project', path: '/x/secretary.md' }] : [] }),
     prompts: () => savedPrompts as never,
     onSavePrompts: (prompts) => {
       if (!Array.isArray(prompts)) return { ok: false, error: 'not a list of prompts' };
@@ -209,5 +210,20 @@ describe('the folder of a panel, from a page in a browser', () => {
     await sleep(30);
     expect(asking.messages.filter((message) => message.type === 'folders').map((message) => ('path' in message ? message.path : undefined))).toEqual(['/home/you/projects', '/home/you']);
     asking.socket.close();
+  });
+
+  it('lists the agents of .claude/agents of a folder, for the window that asked', async () => {
+    const asking = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    const other = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    await sleep(30);
+    asking.socket.send(JSON.stringify({ type: 'listCustomAgents', folder: '~/shop' }));
+    asking.socket.send(JSON.stringify({ type: 'listCustomAgents', folder: 42 }));
+    await sleep(30);
+    expect(asking.messages.filter((message) => message.type === 'customAgents')).toEqual([
+      { type: 'customAgents', now: expect.any(Number), asked: '~/shop', agents: [{ name: 'secretary', description: 'Keeps the diary', scope: 'project', path: '/x/secretary.md' }] },
+    ]);
+    expect(other.messages.some((message) => message.type === 'customAgents')).toBe(false);
+    asking.socket.close();
+    other.socket.close();
   });
 });

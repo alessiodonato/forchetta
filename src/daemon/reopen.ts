@@ -2,6 +2,7 @@ import type { Agent, TeamInfo } from '../shared/agent.ts';
 import { readDataJson, writeDataJson } from '../shared/data-file.ts';
 import { type LostSession, lostName, lostOf, modelAlias, REOPEN_KEEP_MS, SESSION_ID } from '../shared/reopen.ts';
 import type { SpawnResult } from './spawn.ts';
+import { CUSTOM_AGENT_NAME } from '../shared/custom-agents.ts';
 
 // The sessions that ended with the Mac (shared/reopen.ts), kept in var/reopen.json until you reopen them or say not
 // now, for a week at most; and the reopening, one session at a time: `claude --resume` in its folder, back into its
@@ -17,7 +18,7 @@ export interface ReopenDeps {
   agents: () => Iterable<Agent>;
   isFolder: (dir: string) => boolean;
   /** A session on its conversation, out of any team. */
-  spawn: (input: { cwd: string; model?: string; resume: string }, extras: { name?: string; team?: TeamInfo }) => Promise<SpawnResult>;
+  spawn: (input: { cwd: string; model?: string; agent?: string; resume: string }, extras: { name?: string; team?: TeamInfo }) => Promise<SpawnResult>;
   /**
    * A member of a team (or its lead) on its conversation, back in its team with its role and tools; undefined when
    * its team does not take it back (gone, stopped, or it has another session now).
@@ -134,7 +135,9 @@ export class Reopener {
       // Out of a team (or its team does not take it back): its name and color stay, not its place in a team.
       const team: TeamInfo | undefined = lost.team?.crew ? { ...(lost.team.label ? { label: lost.team.label } : {}), ...(lost.team.color ? { color: lost.team.color } : {}) } : lost.team;
       const model = modelAlias(lost.model);
-      result = await this.deps.spawn({ cwd: lost.cwd, ...(model ? { model } : {}), resume: lost.sessionId }, { ...(lost.name ? { name: lost.name } : {}), ...(team && Object.keys(team).length > 0 ? { team } : {}) });
+      // The agent it ran as, when claude can take its name from here (not one of a plugin, "plugin:name").
+      const agent = typeof lost.customAgent === 'string' && CUSTOM_AGENT_NAME.test(lost.customAgent) ? lost.customAgent : undefined;
+      result = await this.deps.spawn({ cwd: lost.cwd, ...(model ? { model } : {}), ...(agent ? { agent } : {}), resume: lost.sessionId }, { ...(lost.name ? { name: lost.name } : {}), ...(team && Object.keys(team).length > 0 ? { team } : {}) });
     }
     if (!result.ok) return result;
     this.forgetLost(lost.agentId);

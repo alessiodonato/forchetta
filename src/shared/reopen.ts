@@ -2,7 +2,7 @@ import type { Agent, TeamInfo } from './agent.ts';
 
 // The sessions that ended with the Mac: a restart closes every Claude Code process, the tmux of Forchetta with
 // them. Their conversations stay with Claude Code (~/.claude/projects): a session reopens on its conversation
-// (`claude --resume <id>`), in its folder, with its name, color and model; a member of a team goes back into its
+// (`claude --resume <id>`), in its folder, with its name, color, model and agent; a member of a team goes back into its
 // team, with its role and its tools (Crews.reopen). The daemon finds them when it starts (daemon/reopen.ts) and
 // keeps them until you reopen them or say not now. No Node module here: the page uses it too.
 
@@ -16,6 +16,8 @@ export interface LostSession {
   /** Its name in Claude Code (--name). */
   name?: string;
   model?: string;
+  /** The agent of .claude/agents it ran as (claude --agent). */
+  customAgent?: string;
   /** Its name, color, group and role in the window; for a member of a team, its team. */
   team?: TeamInfo;
   /** Its context when it ended, in tokens: Claude reads all of it again at the first message after it reopens. */
@@ -39,6 +41,7 @@ export function lostOf(agent: Agent, now: number): LostSession | undefined {
     project: agent.project,
     ...(agent.name ? { name: agent.name } : {}),
     ...(agent.model ? { model: agent.model } : {}),
+    ...(agent.customAgent ? { customAgent: agent.customAgent } : {}),
     ...(agent.team ? { team: { ...agent.team } } : {}),
     ...(agent.context?.tokens ? { contextTokens: agent.context.tokens } : {}),
     endedAt: agent.endedAt ?? now,

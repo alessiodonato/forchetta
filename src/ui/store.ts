@@ -2,6 +2,7 @@ import type { Agent, ClaudeUpdateInfo, FileChange, RecallMatch, SessionColor, Su
 import { resultAt } from '../shared/present.ts';
 import { subagentActive, subagentKey } from '../shared/present.ts';
 import type { FolderList } from '../daemon/folder-list.ts';
+import type { CustomAgents } from '../shared/custom-agents.ts';
 import type { ClientMessage, ServerMessage, UiSettings } from '../daemon/hub.ts';
 import type { AutomationView } from '../shared/automation.ts';
 import { moveBefore, type Place, placesFor, sortAgents } from '../shared/order.ts';
@@ -127,6 +128,8 @@ export interface UiState {
   system?: SystemInfo;
   /** The choice of a folder in the page (FolderPicker.tsx), where there is no panel of macOS: what it shows. */
   folderPicker?: { list?: FolderList };
+  /** The agents of .claude/agents for the folder written in the panel of a new session: the last answer. */
+  customAgents?: CustomAgents;
   /** A page in a browser without a token that works: `forchetta open` gives it one. */
   needsOpen?: boolean;
   /** Saving the settings from their panel: under way, or how it went (and what waits for a restart). */
@@ -383,6 +386,10 @@ export class Store {
     if (message.type === 'folders') {
       // Closed meanwhile: the answer comes too late.
       if (this.state.folderPicker) this.set({ folderPicker: { list: message } });
+      return;
+    }
+    if (message.type === 'customAgents') {
+      this.set({ customAgents: { asked: message.asked, agents: message.agents, ...(message.preset ? { preset: message.preset } : {}) } });
       return;
     }
     if (message.type === 'folderChosen') {
@@ -680,7 +687,7 @@ export class Store {
   }
 
   /** A new session in a folder, with a first prompt if there is one. */
-  spawn(cwd: string, prompt: string, choices: { model?: string; mode?: string; worktree?: string | boolean } = {}): void {
+  spawn(cwd: string, prompt: string, choices: { model?: string; mode?: string; worktree?: string | boolean; agent?: string } = {}): void {
     this.set({ spawn: { busy: true } });
     this.send({ type: 'spawn', cwd, prompt, ...choices });
   }
@@ -831,6 +838,11 @@ export class Store {
       this.set({ folderPicker: {} });
       this.listFolders(folder);
     }
+  }
+
+  /** The agents a new session in the folder written can run as: the answer goes to customAgents. */
+  listCustomAgents(folder: string): void {
+    this.send({ type: 'listCustomAgents', folder });
   }
 
   /** The folders inside a folder, for the panel of the page. */

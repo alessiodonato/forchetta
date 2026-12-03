@@ -115,6 +115,19 @@ describe('reopening', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).sessions).toEqual([]);
   });
 
+  it('with the agent of .claude/agents it ran as, when claude can take its name', async () => {
+    const w = world();
+    const secretary = { ...session({ customAgent: 'secretary' }), state: 'ended' as const, endedAt: BOOT };
+    const plugin = { ...session({ customAgent: 'tools:reviewer' }), state: 'ended' as const, endedAt: BOOT };
+    expect(lostOf(secretary, BOOT)).toMatchObject({ customAgent: 'secretary' });
+    w.reopener.remember([secretary, plugin]);
+    await w.reopener.reopen([secretary.id, plugin.id]);
+    expect(w.started.map((start) => start.input)).toEqual([
+      { cwd: '/Users/you/Desktop/shop', agent: 'secretary', resume: secretary.sessionId },
+      { cwd: '/Users/you/Desktop/shop', resume: plugin.sessionId },
+    ]);
+  });
+
   it('never a conversation twice, nor in a folder that is gone; not now forgets them', async () => {
     const w = world();
     const open = session();

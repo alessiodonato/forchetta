@@ -306,10 +306,16 @@ function BoxView({ agent, now, entering, onEntered, onOpen, store, crewLine, uns
           ✎
         </button>
         <span class="grow" />
-        {roleText(agent) && (
+        {roleText(agent) ? (
           <span class="role" title={roleText(agent)}>
             {roleText(agent)}
           </span>
+        ) : (
+          agent.customAgent && (
+            <span class="role" title={`It runs as the agent ${agent.customAgent} of .claude/agents (claude --agent)`}>
+              {agent.customAgent}
+            </span>
+          )
         )}
         {unseen && (
           <span class="unseen" title={agent.state === 'error' ? 'It stopped on an error since you last looked' : 'It finished since you last looked: click to mark it seen'}>

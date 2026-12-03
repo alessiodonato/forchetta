@@ -38,6 +38,7 @@ import { crewApi, CrewTemplates, Crews, RolePresets, templateApi } from './crews
 import { CustomSkills, skillUsers } from './custom-skills.ts';
 import { FolderChooser } from './folder-chooser.ts';
 import { listFolders } from './folder-list.ts';
+import { listCustomAgents } from './custom-agents.ts';
 import { OpenCodes } from './open-codes.ts';
 import { sameUser } from './peer.ts';
 import { importTeam, saveTeamFile } from './team-files.ts';
@@ -745,6 +746,7 @@ function main(): void {
       if (guard?.letThrough(agentId, path)) log(`guard: ${registry.agents.get(agentId)?.project ?? agentId} let through on ${path}`);
     },
     onSpawn: (input) => spawnSession({ tmux, registry, claude, log, teamMcp }, input),
+    onListCustomAgents: (folder) => listCustomAgents(folder),
     crews: () => crews.summaries(),
     automations: () => automations?.views() ?? [],
     reopenList: () => reopener.list(),

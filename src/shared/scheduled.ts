@@ -2,6 +2,8 @@
 // a SKILL.md: a name, a description, and the instructions. When they start, in which folder and how they went is kept by the
 // app, where no other program reads it: Forchetta knows the runs it saw. No Node module here: the page uses it too.
 
+import { frontmatter } from './frontmatter.ts';
+
 export type ScheduledOutcome = 'working' | 'waiting' | 'done' | 'error' | 'ended';
 
 export interface ScheduledRun {
@@ -29,28 +31,9 @@ export interface ScheduledTask {
 
 /** The frontmatter of a SKILL.md (name, description) and its body. */
 export function parseTask(id: string, text: string): Pick<ScheduledTask, 'id' | 'name' | 'description' | 'instructions'> {
-  const match = /^\uFEFF?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
-  const instructions = (match ? text.slice(match[0].length) : text).trim();
-  const field = (name: string): string | undefined => {
-    const lines = (match?.[1] ?? '').split(/\r?\n/);
-    const at = lines.findIndex((line) => line.startsWith(`${name}:`));
-    if (at < 0) return undefined;
-    let value = lines[at]!.slice(name.length + 1).trim();
-    // A block (">" or "|"), or a text that goes on: the lines under it, indented.
-    if (/^[>|][+-]?$/.test(value) || value === '') {
-      const under: string[] = [];
-      for (const line of lines.slice(at + 1)) {
-        if (!/^\s+\S/.test(line)) break;
-        under.push(line.trim());
-      }
-      value = under.join(' ');
-    }
-    const quoted = /^(["'])([\s\S]*)\1$/.exec(value);
-    if (quoted) value = quoted[1] === '"' ? quoted[2]!.replace(/\\(["\\])/g, '$1') : quoted[2]!.replace(/''/g, "'");
-    return value.trim().slice(0, 500) || undefined;
-  };
+  const { field, body } = frontmatter(text);
   const description = field('description');
-  return { id, name: field('name') ?? id, ...(description ? { description } : {}), instructions };
+  return { id, name: field('name') ?? id, ...(description ? { description } : {}), instructions: body.trim() };
 }
 
 const squeezed = (text: string): string => text.replace(/\s+/g, ' ').trim();
