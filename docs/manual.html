@@ -310,7 +310,7 @@ forchetta setup</pre>
         <h3 id="reopen">After a restart of the Mac</h3>
         <p>A restart closes every session: each one is a Claude Code process, in the tmux of Forchetta or in a terminal, and none survives it. Their conversations stay with Claude Code. When Forchetta starts again it finds the sessions that ended with the Mac (their last sign of life came before the Mac started) and says so at the top: <span class="ui">4 sessions ended when the Mac restarted: api, docs and the team Studio (2)</span>.</p>
         <ul>
-          <li><span class="ui">Reopen all</span>: each session goes on with its conversation (<code>claude --resume</code>), in its folder, with its name, color and model, in the tmux of Forchetta, also one that ran in another terminal. A member of a team goes back into its team, with its role, its prompt and its tools; a request it was working on when the Mac stopped is marked failed, to send again.</li>
+          <li><span class="ui">Reopen all</span>: each session goes on with its conversation (<code>claude --resume</code>), in its folder, with its name, color, model and agent, in the tmux of Forchetta, also one that ran in another terminal. A member of a team goes back into its team, with its role, its prompt and its tools; a request it was working on when the Mac stopped is marked failed, to send again.</li>
           <li><span class="ui">Choose…</span> lists them, with how large each conversation is: Claude reads the whole of it again at the first message after it reopens, and a large one (in amber) costs a share of your limits. <span class="ui">reopen</span> one, or <span class="ui">×</span> to leave it.</li>
           <li><span class="ui">Not now</span>: they are offered no more. They are offered for a week anyway.</li>
           <li>The box of any session that ended has <span class="ui">reopen</span> too, while it shows. The runs of <a href="#auto">automatic teams</a> are not offered: their automation pauses, and <span class="ui">again</span> starts them over.</li>
@@ -429,7 +429,9 @@ forchetta setup</pre>
           <li><strong>model</strong>: Opus, Sonnet, Haiku or Fable, for that session only (<code>--model</code>). It does not change your default model.</li>
           <li><strong>permissions</strong>: asks every time, accepts edits, auto or plan (<code>--permission-mode</code>).</li>
           <li><strong>new worktree</strong>, with an optional name: Claude Code makes a git worktree for the session alone (<code>--worktree</code>). The folder must be in a git repository that Claude Code trusts.</li>
+          <li><strong>agent</strong>, when the folder has some: the session starts as one of your <a href="https://code.claude.com/docs/en/sub-agents">custom agents</a>, with its prompt, its tools and its model (<code>--agent</code>). The list has those in <code>.claude/agents/</code> of the folder and of the folders above it up to the root of the repository, then yours in <code>~/.claude/agents/</code>; a file counts with a <code>name</code> and a <code>description</code>, as for Claude Code. Hover one to read its description. Its box shows its name.</li>
         </ul>
+        <p>To start every session of a folder as the same agent, also from a terminal, write <code>"agent": "secretary"</code> in its <code>.claude/settings.json</code> (or <code>settings.local.json</code>, just for you): Claude Code reads it, and the menu shows <span class="ui">default (secretary)</span>. The agents of plugins are not in the menu.</p>
         <p>The session starts in the tmux of Forchetta through your login shell, so it has the PATH of a new Terminal tab, and its terminal opens at once. A folder you never opened with Claude asks there whether you trust it.</p>
       </section>
 
