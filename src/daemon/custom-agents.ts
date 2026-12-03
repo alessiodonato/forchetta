@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, extname, join, resolve } from '../shared/fspath.ts';
+import { dirname, extname, fromOutside, join, resolve } from '../shared/fspath.ts';
 import { type CustomAgent, CUSTOM_AGENT_NAME, type CustomAgents } from '../shared/custom-agents.ts';
 import { frontmatter } from '../shared/frontmatter.ts';
 import { claudeConfigDir } from '../shared/paths.ts';
@@ -90,12 +90,13 @@ export function listCustomAgents(asked: string, configDir = claudeConfigDir()): 
   } catch {
     return { asked: typed, agents: [] };
   }
-  const yours = resolve(configDir, 'agents');
+  // As the folder of the session is kept: on Windows with the long names, not RUNNER~1, so that the two compare.
+  const yours = fromOutside(resolve(configDir, 'agents'));
   const seen = new Map<string, CustomAgent>();
   const roots: { dir: string; scope: CustomAgent['scope'] }[] = [
     ...projectFolders(cwd)
       .map((folder) => join(folder, '.claude', 'agents'))
-      .filter((dir) => resolve(dir) !== yours)
+      .filter((dir) => fromOutside(resolve(dir)) !== yours)
       .map((dir) => ({ dir, scope: 'project' as const })),
     { dir: yours, scope: 'user' },
   ];

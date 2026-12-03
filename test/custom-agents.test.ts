@@ -87,7 +87,8 @@ describe('the agents of a folder', () => {
   it('yours once, when the folder is the one that holds them', () => {
     const home = join(temp.dir, 'home');
     agentFile(join(home, '.claude', 'agents'), 'mine.md', 'name: mine\ndescription: x');
-    expect(listCustomAgents(home, join(home, '.claude')).agents).toEqual([{ name: 'mine', description: 'x', scope: 'user', path: join(home, '.claude', 'agents', 'mine.md') }]);
+    // On Windows the folder of the test can come with a short name (RUNNER~1), and the folder of the session with the long one.
+    expect(listCustomAgents(home, join(home, '.claude')).agents.map((agent) => [agent.name, agent.scope])).toEqual([['mine', 'user']]);
   });
 
   it('follows a linked folder of agents', () => {
