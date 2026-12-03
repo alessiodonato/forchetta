@@ -6,8 +6,8 @@ import { claudeConfigDir } from '../shared/paths.ts';
 import { folderOf } from './spawn.ts';
 
 // The agents a new session can run as (`claude --agent <name>`), found where Claude Code looks for them: .claude/agents
-// of the folder and of every folder above it up to the root of its repository (the nearest wins), then yours in
-// ~/.claude/agents; inside each, in subfolders too. A file counts with a `name` and a `description`, as for Claude Code.
+// of the folder and of every folder above it up to the root of its repository, or up to the root of the disk out of a
+// repository (the nearest wins), then yours in ~/.claude/agents; inside each, in subfolders too. A file counts with a `name` and a `description`, as for Claude Code.
 // The agents of plugins and of managed settings are not here: claude still knows them, but the panel does not list them.
 
 /** Enough for any folder of agents; more would be a folder that is not one. */
@@ -59,13 +59,16 @@ export function readAgentFile(path: string, scope: CustomAgent['scope']): Custom
   }
 }
 
-/** The folders where Claude Code looks for the agents of a project: the folder, then each above it up to the root of its repository. */
+/**
+ * The folders where Claude Code looks for the agents of a project: the folder, then each above it up to the root of its
+ * repository; out of a repository, every one up to the root of the disk (seen with 2.1.335: a session in office/tax
+ * runs as an agent of office/.claude/agents).
+ */
 export function projectFolders(cwd: string): string[] {
   const chain: string[] = [];
   for (let current = cwd; ; current = dirname(current)) {
     chain.push(current);
-    if (existsSync(join(current, '.git'))) return chain;
-    if (dirname(current) === current) return [cwd];
+    if (existsSync(join(current, '.git')) || dirname(current) === current) return chain;
   }
 }
 

@@ -1,5 +1,5 @@
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { listCustomAgents, presetAgent, projectFolders, readAgentFile } from '../src/daemon/custom-agents.ts';
 import { frontmatter } from '../src/shared/frontmatter.ts';
@@ -76,19 +76,31 @@ describe('the agents of a folder', () => {
     expect(list.preset).toBeUndefined();
   });
 
-  it('out of a repository, only the folder itself', () => {
-    const plain = join(temp.dir, 'plain', 'inner');
-    agentFile(join(temp.dir, 'plain', '.claude', 'agents'), 'above.md', 'name: above\ndescription: x');
-    agentFile(join(plain, '.claude', 'agents'), 'here.md', 'name: here\ndescription: x');
-    expect(projectFolders(plain)).toEqual([plain]);
-    expect(listCustomAgents(plain, join(temp.dir, 'no-config')).agents.map((agent) => agent.name)).toEqual(['here']);
+  it('out of a repository, from every folder above it, as Claude Code does', () => {
+    // An office with its agents, and a folder of its own for the work of each.
+    const office = join(temp.dir, 'office');
+    const tax = join(office, 'tax', 'returns');
+    agentFile(join(office, '.claude', 'agents'), 'coordinator.md', 'name: coordinator\ndescription: Hands out the work');
+    agentFile(join(office, '.claude', 'agents'), 'tax-advisor.md', 'name: tax-advisor\ndescription: Answers on taxes (office)');
+    agentFile(join(office, 'tax', '.claude', 'agents'), 'tax-advisor.md', 'name: tax-advisor\ndescription: Answers on taxes (tax)');
+    mkdirSync(tax, { recursive: true });
+    const folders = projectFolders(tax);
+    expect(folders.slice(0, 3)).toEqual([tax, join(office, 'tax'), office]);
+    expect(folders.at(-1)).toBe(dirname(folders.at(-1)!));
+    // Other folders above the one of the test can have agents too: only those of the office are looked at here. By name: on
+    // Windows the paths can come back with the long names of folders given with short ones (RUNNER~1).
+    const found = listCustomAgents(tax, join(temp.dir, 'no-config')).agents.filter((agent) => agent.name === 'coordinator' || agent.name === 'tax-advisor');
+    expect(found.map((agent) => [agent.name, agent.description])).toEqual([
+      ['coordinator', 'Hands out the work'],
+      ['tax-advisor', 'Answers on taxes (tax)'],
+    ]);
   });
 
   it('yours once, when the folder is the one that holds them', () => {
     const home = join(temp.dir, 'home');
     agentFile(join(home, '.claude', 'agents'), 'mine.md', 'name: mine\ndescription: x');
     // On Windows the folder of the test can come with a short name (RUNNER~1), and the folder of the session with the long one.
-    expect(listCustomAgents(home, join(home, '.claude')).agents.map((agent) => [agent.name, agent.scope])).toEqual([['mine', 'user']]);
+    expect(listCustomAgents(home, join(home, '.claude')).agents.filter((agent) => agent.name !== 'outside').map((agent) => [agent.name, agent.scope])).toEqual([['mine', 'user']]);
   });
 
   it('follows a linked folder of agents', () => {
@@ -97,7 +109,7 @@ describe('the agents of a folder', () => {
     const linked = join(temp.dir, 'linked-project');
     mkdirSync(join(linked, '.claude'), { recursive: true });
     symlinkSync(shared, join(linked, '.claude', 'agents'));
-    expect(listCustomAgents(linked, join(temp.dir, 'no-config')).agents.map((agent) => agent.name)).toEqual(['linked']);
+    expect(listCustomAgents(linked, join(temp.dir, 'no-config')).agents.map((agent) => agent.name).filter((name) => name !== 'outside')).toEqual(['linked']);
   });
 
   it('nothing for a folder that is not there, or not written in full', () => {

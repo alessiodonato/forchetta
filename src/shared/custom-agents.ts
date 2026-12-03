@@ -9,7 +9,7 @@ export interface CustomAgent {
   /** The `name` of its frontmatter: what `claude --agent` takes. */
   name: string;
   description: string;
-  /** In .claude/agents of the folder or of one above it, up to the root of its repository; or in yours. */
+  /** In .claude/agents of the folder or of one above it (up to the root of its repository, if it is in one); or in yours. */
   scope: 'project' | 'user';
   /** Its file. */
   path: string;
