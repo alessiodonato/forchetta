@@ -1,10 +1,12 @@
+import { request } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Registry } from '../src/daemon/registry.ts';
 import { OpenCodes } from '../src/daemon/open-codes.ts';
-import { createDaemonServer, GUARD_PATH, HOOK_PATH, hookMeta, OPEN_PATH } from '../src/daemon/server.ts';
+import { createDaemonServer, GUARD_PATH, HOOK_PATH, hookMeta, OPEN_PATH, WAKE_PATH } from '../src/daemon/server.ts';
+import { Wakes } from '../src/daemon/wakes.ts';
 import { join } from 'node:path';
-import { hooksAt, http, tempDir } from './helpers.ts';
+import { hooksAt, http, sleep, tempDir } from './helpers.ts';
 
 const TOKEN = 'a'.repeat(64);
 let server: ReturnType<typeof createDaemonServer>;
@@ -15,6 +17,7 @@ const hooks = hooksAt(temp.dir);
 let registry: Registry;
 let shutdowns = 0;
 const attached: { agentId: string; name: string; data: string }[] = [];
+const wakes = new Wakes();
 
 beforeAll(async () => {
   registry = new Registry({ settleMs: 5 });
@@ -27,6 +30,7 @@ beforeAll(async () => {
     onShutdown: () => shutdowns++,
     browser: { codes: new OpenCodes(), localhost: true },
     guard: (agent, payload) => (payload.tool_name === 'Edit' ? { decided: agent.sessionId } : undefined),
+    wake: (agent, payload, seconds) => (payload.hook_event_name === 'Stop' ? wakes.wait(agent.id, (agent.heldBack?.length ?? 0) > 0, (seconds > 0 ? seconds : 30) * 1000) : undefined),
     attach: (agentId, name, data) => {
       attached.push({ agentId, name, data: data.toString('utf8') });
       return { status: 200, body: { ok: true, text: `/p/.forchetta/attachments/${name}` } };
@@ -116,6 +120,56 @@ describe('guard endpoint', () => {
   it('refuses web pages', async () => {
     expect((await http(hooks, { method: 'POST', path: GUARD_PATH, headers: { ...json, origin: 'https://evil.example' }, body: pre('s-guard', 'Edit') })).status).toBe(403);
     expect((await http(hooks, { method: 'GET', path: GUARD_PATH })).status).toBe(405);
+  });
+});
+
+describe('wake endpoint', () => {
+  const stop = (session: string): string => JSON.stringify({ hook_event_name: 'Stop', session_id: session, cwd: '/tmp/p' });
+  const TEXT = 'Forchetta: a.ts is free now ("alfa" ended its turn). You can go on.';
+  /** A session the hooks made, held back by the guard on a file or not. */
+  async function session(id: string, heldBack: boolean) {
+    await http(hooks, { method: 'POST', path: HOOK_PATH, headers: json, body: event({ session_id: id }) });
+    const agent = [...registry.agents.values()].find((candidate) => candidate.sessionId === id)!;
+    if (heldBack) agent.heldBack = [{ file: 'a.ts', path: '/tmp/p/a.ts', with: 'other', withName: 'alfa', since: 0 }];
+    return agent;
+  }
+  async function untilWaits(agentId: string): Promise<void> {
+    for (let i = 0; i < 100 && !wakes.waits(agentId); i++) await sleep(10);
+  }
+
+  it('answers empty at once when there is nothing to tell the session, and for input it cannot read', async () => {
+    await session('s-free', false);
+    for (const body of [stop('s-free'), stop('unknown'), '{not json', '[]', event({ session_id: 's-free' })]) {
+      expect(await http(hooks, { method: 'POST', path: WAKE_PATH, headers: json, body })).toMatchObject({ status: 200, body: '' });
+    }
+  });
+
+  it('keeps the hook of a held back session until the file is free, then answers with the text', async () => {
+    const agent = await session('s-held', true);
+    const reply = http(hooks, { method: 'POST', path: WAKE_PATH, headers: { ...json, 'x-forchetta-wait': '30' }, body: stop('s-held') });
+    await untilWaits(agent.id);
+    expect(wakes.waits(agent.id)).toBe(true);
+    expect(wakes.free(agent.id, TEXT, ['/tmp/p/a.ts'])).toBe(true);
+    expect(await reply).toMatchObject({ status: 200, body: TEXT });
+  });
+
+  it('lets go of a hook that went away: the text is kept for the next Stop', async () => {
+    const agent = await session('s-gone', true);
+    const req = request({ socketPath: hooks, method: 'POST', path: WAKE_PATH, headers: { host: 'localhost', ...json } });
+    req.on('error', () => {});
+    req.end(stop('s-gone'));
+    await untilWaits(agent.id);
+    req.destroy();
+    for (let i = 0; i < 100 && wakes.waits(agent.id); i++) await sleep(10);
+    expect(wakes.waits(agent.id)).toBe(false);
+    expect(wakes.free(agent.id, TEXT, [])).toBe(false);
+    expect(await http(hooks, { method: 'POST', path: WAKE_PATH, headers: json, body: stop('s-gone') })).toMatchObject({ status: 200, body: TEXT });
+  });
+
+  it('is for the hooks only, and refuses web pages', async () => {
+    expect((await http(port, { method: 'POST', path: WAKE_PATH, headers: json, body: stop('s-free') })).status).toBe(403);
+    expect((await http(hooks, { method: 'POST', path: WAKE_PATH, headers: { ...json, origin: 'https://evil.example' }, body: stop('s-free') })).status).toBe(403);
+    expect((await http(hooks, { method: 'GET', path: WAKE_PATH })).status).toBe(405);
   });
 });
 

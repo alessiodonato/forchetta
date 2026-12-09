@@ -7,9 +7,10 @@ import { connectPipe, parsePipe } from '../shared/pipe.ts';
 import { gitBash, windowsPowerShell } from '../shared/windows.ts';
 
 // The hooks of Forchetta and its status line on Windows, where Claude Code starts them as a program, with no shell: what
-// bin/forchetta-hook, -guard, -permission and -statusline are elsewhere (see there for what each one does and promises).
+// bin/forchetta-hook, -guard, -permission, -wake and -statusline are elsewhere (see there for what each one does and
+// promises).
 //
-//   node forchetta-hooks.js hook|guard|permission|status <port> [seconds]
+//   node forchetta-hooks.js hook|guard|permission|wake|status <port> [seconds]
 //
 // The input of Claude Code goes to the daemon on its pipe, which proves to be the one of Forchetta before anything is sent
 // (shared/pipe.ts). With the daemon off, slow, or with nothing to say, it prints nothing and exits 0.
@@ -21,7 +22,7 @@ const [kind = '', , limit] = process.argv.slice(2);
  * the command line of the session: that takes a second or two, more on a slow PC. The dialog of a permission is on screen
  * meanwhile.
  */
-const ANSWER_MS: Record<string, number> = { hook: 1500, guard: 2500, permission: 15_000, status: 1500 };
+const ANSWER_MS: Record<string, number> = { hook: 1500, guard: 2500, permission: 15_000, status: 1500, wake: 1500 };
 const answerMs = ANSWER_MS[kind];
 
 const HEADERS = {
@@ -134,6 +135,19 @@ async function permission(input: Buffer): Promise<void> {
   if (decision) await print(decision);
 }
 
+/**
+ * Stop, in the background with asyncRewake: for a session the guard held back on a file, the daemon answers when the
+ * file is free (at once with nothing otherwise). The text goes on stderr and the exit code is 2: Claude Code wakes the
+ * session with it.
+ */
+async function wake(input: Buffer): Promise<void> {
+  const seconds = Number(limit) > 0 ? Number(limit) : 3540;
+  const text = await ask('POST', '/forchetta/wake', input, { ...HEADERS, 'X-Forchetta-Wait': String(seconds) }, (seconds + 5) * 1000);
+  if (!text) return;
+  await new Promise<void>((resolve) => process.stderr.write(text, () => resolve()));
+  process.exit(2);
+}
+
 async function main(): Promise<void> {
   if (answerMs === undefined) return;
   const input = await readInput();
@@ -148,6 +162,8 @@ async function main(): Promise<void> {
     }
     case 'permission':
       return permission(input);
+    case 'wake':
+      return wake(input);
     default:
       return status(input);
   }

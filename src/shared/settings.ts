@@ -13,6 +13,11 @@
 // tools that write files or run commands. Claude waits for it: the guard can stop the tool (daemon/guard.ts). For
 // every other tool nothing waits.
 //
+// Stop has a second hook too: bin/forchetta-wake, in the background with asyncRewake. For a session outside the
+// terminals of Forchetta that the guard held back on a file, it waits until the file is free and wakes the session
+// with that news (daemon/wakes.ts). It is "async" as well: a Claude Code that does not know asyncRewake still runs it
+// in the background, and never waits for it.
+//
 // On Windows there may be no shell to run those scripts: one program (src/hook/main.ts) does what they do, started by
 // Claude Code with its arguments and no shell ("args"). The guard is also before the PowerShell tool.
 
@@ -55,6 +60,11 @@ export const GUARD_TIMEOUT_S = 3;
 /** On Windows starting a program takes longer, and so does looking at the processes before a kill. */
 export const WINDOWS_TIMEOUT_S = 6;
 
+/** The hook that wakes a session when a file it was held back on is free: at the end of each turn. */
+export const WAKE_EVENT = 'Stop';
+/** One hour, as the permission hook: it waits 3540 s at most (its default), then the session is not woken. */
+export const WAKE_TIMEOUT_S = 3600;
+
 export interface HookTargets {
   port: number;
   /** Full path of bin/forchetta-hook. */
@@ -63,18 +73,21 @@ export interface HookTargets {
   permissionScript: string;
   /** Full path of bin/forchetta-guard. */
   guardScript: string;
+  /** Full path of bin/forchetta-wake. */
+  wakeScript: string;
   /** Windows: node and the program of the hooks, in place of the scripts. */
   windows?: { node: string; hookJs: string };
 }
 
 /** The http hooks of the first version of Forchetta: still recognised, so that install replaces them. */
 const OUR_URL = /^http:\/\/127\.0\.0\.1:\d+\/forchetta\/hook$/;
-const OUR_COMMAND = /(?:^|[/"'\s])forchetta-(hook|permission|guard)["']?(?:\s|$)/;
+const OUR_COMMAND = /(?:^|[/"'\s])forchetta-(hook|permission|guard|wake)["']?(?:\s|$)/;
 /** The program of Windows: in the arguments of a hook, or in the command of a status line. */
 const OUR_PROGRAM = /(?:^|[\\/"'\s])forchetta-hooks\.js["']?(?:\s|$)/;
 
 /** Which script of Forchetta a hook runs. */
-type Kind = 'hook' | 'permission' | 'guard';
+type Kind = 'hook' | 'permission' | 'guard' | 'wake';
+const KINDS: readonly unknown[] = ['hook', 'permission', 'guard', 'wake'] satisfies Kind[];
 
 export class UnexpectedSettings extends Error {
   override name = 'UnexpectedSettings';
@@ -87,7 +100,7 @@ function kindOf(hook: Json): Kind | undefined {
   if (hook.type !== 'command' || typeof hook.command !== 'string') return undefined;
   if (Array.isArray(hook.args)) {
     const [script, kind] = hook.args as unknown[];
-    const known = kind === 'hook' || kind === 'permission' || kind === 'guard' ? kind : undefined;
+    const known = KINDS.includes(kind) ? (kind as Kind) : undefined;
     return typeof script === 'string' && OUR_PROGRAM.test(script) ? known : undefined;
   }
   return OUR_COMMAND.exec(hook.command)?.[1] as Kind | undefined;
@@ -108,7 +121,7 @@ export interface WantedHook {
 /** The hooks of Forchetta for one event, in the order they go in. */
 export function wantedHooks(event: string, targets: HookTargets): WantedHook[] {
   const { windows } = targets;
-  const script: Record<Kind, string> = { hook: targets.hookScript, permission: targets.permissionScript, guard: targets.guardScript };
+  const script: Record<Kind, string> = { hook: targets.hookScript, permission: targets.permissionScript, guard: targets.guardScript, wake: targets.wakeScript };
   const command = (kind: Kind): Json =>
     windows ? { type: 'command', command: windows.node, args: [windows.hookJs, kind, String(targets.port)] } : { type: 'command', command: `${quoteIfNeeded(script[kind])} ${targets.port}` };
   if (event === PERMISSION_EVENT) return [{ kind: 'permission', hook: { ...command('permission'), timeout: PERMISSION_TIMEOUT_S } }];
@@ -117,6 +130,7 @@ export function wantedHooks(event: string, targets: HookTargets): WantedHook[] {
   if (event === GUARD_EVENT) {
     wanted.push({ kind: 'guard', matcher: windows ? WINDOWS_GUARD_MATCHER : GUARD_MATCHER, hook: { ...command('guard'), timeout: windows ? WINDOWS_TIMEOUT_S : GUARD_TIMEOUT_S } });
   }
+  if (event === WAKE_EVENT) wanted.push({ kind: 'wake', hook: { ...command('wake'), async: true, asyncRewake: true, timeout: WAKE_TIMEOUT_S } });
   return wanted;
 }
 
@@ -141,7 +155,9 @@ function handlersOf(group: Json, event: string): Json[] {
 const describe = (hook: Json): string =>
   hook.type === 'http'
     ? `http ${String(hook.url)}`
-    : `command ${[hook.command, ...(Array.isArray(hook.args) ? hook.args : [])].map(String).join(' ')}${hook.async === true ? ' (async)' : typeof hook.timeout === 'number' ? ` (waits, timeout ${hook.timeout} s)` : ''}`;
+    : `command ${[hook.command, ...(Array.isArray(hook.args) ? hook.args : [])].map(String).join(' ')}${
+        hook.asyncRewake === true ? ' (async, wakes Claude)' : hook.async === true ? ' (async)' : typeof hook.timeout === 'number' ? ` (waits, timeout ${hook.timeout} s)` : ''
+      }`;
 
 /** The event, with the matcher of the group when it has one: "PreToolUse [^(Edit|Write)$]". */
 const where = (event: string, matcher: unknown): string => (typeof matcher === 'string' && matcher ? `${event} [${matcher}]` : event);

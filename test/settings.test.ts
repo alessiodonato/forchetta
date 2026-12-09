@@ -19,9 +19,11 @@ const ASYNC = { type: 'command', command: `${SCRIPT} 47821`, async: true };
 const PERMISSION = { type: 'command', command: `${PERMISSION_SCRIPT} 47821`, timeout: 3600 };
 const GUARD_SCRIPT = '/Users/dev/Desktop/Forchetta/bin/forchetta-guard';
 const GUARD = { type: 'command', command: `${GUARD_SCRIPT} 47821`, timeout: 3 };
-const targets = (port: number, hookScript = SCRIPT) => ({ port, hookScript, permissionScript: PERMISSION_SCRIPT, guardScript: GUARD_SCRIPT });
-/** Every hook of Forchetta is one per event, and PreToolUse has the guard too. */
-const OURS = HOOK_EVENTS.length + 1;
+const WAKE_SCRIPT = '/Users/dev/Desktop/Forchetta/bin/forchetta-wake';
+const WAKE = { type: 'command', command: `${WAKE_SCRIPT} 47821`, async: true, asyncRewake: true, timeout: 3600 };
+const targets = (port: number, hookScript = SCRIPT) => ({ port, hookScript, permissionScript: PERMISSION_SCRIPT, guardScript: GUARD_SCRIPT, wakeScript: WAKE_SCRIPT });
+/** Every hook of Forchetta is one per event, PreToolUse has the guard too, and Stop the hook that wakes. */
+const OURS = HOOK_EVENTS.length + 2;
 
 /** The shape of the real settings: other keys, and the two hooks of arricurdAI. */
 const settings = (): Record<string, unknown> => ({
@@ -51,6 +53,8 @@ describe('install', () => {
     for (const event of ASYNC_EVENTS) expect(hooks[event]).toContainEqual({ hooks: [ASYNC] });
     // The guard: a group of its own, with its matcher, after the hook of every event.
     expect(hooks.PreToolUse).toEqual([{ hooks: [ASYNC] }, { matcher: GUARD_MATCHER, hooks: [GUARD] }]);
+    // The hook that wakes: a group of its own too, in the background, after the hook of Stop.
+    expect(hooks.Stop).toEqual([{ hooks: [ASYNC] }, { hooks: [WAKE] }]);
     expect(hooks[PERMISSION_EVENT]!.at(-1)).toEqual({ hooks: [PERMISSION] });
     for (const key of ['cleanupPeriodDays', 'permissions', 'statusLine', 'theme']) expect(after[key]).toEqual(before[key]);
     // The input is not touched.
@@ -69,15 +73,16 @@ describe('install', () => {
     const moved = withForchettaHooks(once, targets(50000));
     expect(moved.changes.every((line) => line.startsWith('~ '))).toBe(true);
     const hooks = moved.settings.hooks as Groups;
-    expect(hooks.Stop).toHaveLength(1);
+    expect(hooks.Stop).toHaveLength(2);
     expect(hooks.Stop![0]!.hooks[0]!.command).toBe(`${SCRIPT} 50000`);
+    expect(hooks.Stop![1]!.hooks[0]!.command).toBe(`${WAKE_SCRIPT} 50000`);
   });
 
   it('replaces the http hooks of the first version in place', () => {
     const old = { hooks: { Stop: [{ hooks: [{ type: 'http', url: 'http://127.0.0.1:47821/forchetta/hook', timeout: 2 }] }] } };
     const { settings: after, changes } = withForchettaHooks(old, targets(47821));
     expect(changes).toContain(`~ Stop: http http://127.0.0.1:47821/forchetta/hook → command ${SCRIPT} 47821 (async)`);
-    expect((after.hooks as Groups).Stop).toEqual([{ hooks: [ASYNC] }]);
+    expect((after.hooks as Groups).Stop).toEqual([{ hooks: [ASYNC] }, { hooks: [WAKE] }]);
   });
 
   it('turns the background PermissionRequest hook of 0.4 into the one that waits, in place', () => {
@@ -99,6 +104,16 @@ describe('install', () => {
     const { settings: after, changes } = withForchettaHooks(old, targets(47821));
     expect(changes).toEqual([`+ PreToolUse [${GUARD_MATCHER}]: command ${GUARD_SCRIPT} 47821 (waits, timeout 3 s)`]);
     expect((after.hooks as Groups).PreToolUse).toEqual([{ hooks: [ASYNC] }, { matcher: GUARD_MATCHER, hooks: [GUARD] }]);
+  });
+
+  it('over the hooks of 0.13 adds only the hook that wakes', () => {
+    const old = withForchettaHooks(settings(), targets(47821)).settings;
+    const hooks = old.hooks as Groups;
+    // 0.13 had no hook that wakes: Stop as it left it.
+    hooks.Stop = hooks.Stop!.filter((group) => !group.hooks.some((hook) => hook.asyncRewake));
+    const { settings: after, changes } = withForchettaHooks(old, targets(47821));
+    expect(changes).toEqual([`+ Stop: command ${WAKE_SCRIPT} 47821 (async, wakes Claude)`]);
+    expect((after.hooks as Groups).Stop).toEqual([{ hooks: [ASYNC] }, { hooks: [WAKE] }]);
   });
 
   it('puts the matcher of the guard back, and moves the guard out of a group of yours', () => {
@@ -143,6 +158,7 @@ describe('uninstall', () => {
     const { settings: removed, changes } = withoutForchettaHooks(installed);
     expect(changes).toHaveLength(OURS);
     expect(changes).toContain(`- PreToolUse [${GUARD_MATCHER}]: command ${GUARD_SCRIPT} 47821 (waits, timeout 3 s)`);
+    expect(changes).toContain(`- Stop: command ${WAKE_SCRIPT} 47821 (async, wakes Claude)`);
     expect(formatSettings(removed)).toBe(formatSettings(original));
   });
 
@@ -168,6 +184,8 @@ describe('isOurHook', () => {
     expect(isOurHook({ type: 'command', command: `${SCRIPT} 47821` })).toBe(true);
     expect(isOurHook({ type: 'command', command: `${PERMISSION_SCRIPT} 47821` })).toBe(true);
     expect(isOurHook({ type: 'command', command: `${GUARD_SCRIPT} 47821` })).toBe(true);
+    expect(isOurHook({ type: 'command', command: `${WAKE_SCRIPT} 47821` })).toBe(true);
+    expect(isOurHook({ type: 'command', command: 'node C:/F/forchetta-hooks.js', args: ['C:/F/forchetta-hooks.js', 'wake', '47821'] })).toBe(true);
     expect(isOurHook({ type: 'command', command: 'node /x/arricurdAI/packages/cli/dist/bin.js guard' })).toBe(false);
     expect(isOurHook({ type: 'http', url: 'http://127.0.0.1:47821/hook' })).toBe(false);
     expect(isOurHook({ type: 'http', url: 'https://example.com/forchetta/hook' })).toBe(false);

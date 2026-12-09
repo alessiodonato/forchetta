@@ -13,6 +13,7 @@ export function hookTargets(config: Config): HookTargets {
     hookScript: paths.hookScript,
     permissionScript: paths.permissionScript,
     guardScript: paths.guardScript,
+    wakeScript: paths.wakeScript,
     ...(WINDOWS ? { windows: { node: stablePath(resolveTool('node', config)), hookJs: paths.hookJs } } : {}),
   };
 }

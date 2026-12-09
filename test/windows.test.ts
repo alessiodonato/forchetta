@@ -181,7 +181,7 @@ describe('the guard, with a command of PowerShell', () => {
 });
 
 describe('the settings of Claude Code on Windows', () => {
-  const targets = { port: 47821, hookScript: '/x/forchetta-hook', permissionScript: '/x/forchetta-permission', guardScript: '/x/forchetta-guard', windows: { node: 'C:/Program Files/nodejs/node.exe', hookJs: 'C:/Users/Ada Lovelace/.local/lib/forchetta/dist/windows/forchetta-hooks.js' } };
+  const targets = { port: 47821, hookScript: '/x/forchetta-hook', permissionScript: '/x/forchetta-permission', guardScript: '/x/forchetta-guard', wakeScript: '/x/forchetta-wake', windows: { node: 'C:/Program Files/nodejs/node.exe', hookJs: 'C:/Users/Ada Lovelace/.local/lib/forchetta/dist/windows/forchetta-hooks.js' } };
 
   it('start the program of the hooks with no shell, and take the hooks away', () => {
     const { settings, changes } = withForchettaHooks({ hooks: { PreToolUse: [{ matcher: 'Bash', hooks: [{ type: 'command', command: 'mine' }] }] } }, targets);
@@ -190,6 +190,7 @@ describe('the settings of Claude Code on Windows', () => {
     expect(hooks.PreToolUse!.at(-1)).toEqual({ matcher: WINDOWS_GUARD_MATCHER, hooks: [{ type: 'command', command: targets.windows.node, args: [targets.windows.hookJs, 'guard', '47821'], timeout: 6 }] });
     expect(hooks.PermissionRequest![0]!.hooks[0]).toMatchObject({ args: [targets.windows.hookJs, 'permission', '47821'], timeout: 3600 });
     expect(hooks.Stop![0]!.hooks[0]).toEqual({ type: 'command', command: targets.windows.node, args: [targets.windows.hookJs, 'hook', '47821'], async: true });
+    expect(hooks.Stop![1]!.hooks[0]).toEqual({ type: 'command', command: targets.windows.node, args: [targets.windows.hookJs, 'wake', '47821'], async: true, asyncRewake: true, timeout: 3600 });
     expect(changes.join('\n')).toContain('forchetta-hooks.js guard 47821');
     // Again: nothing to change. And away.
     expect(withForchettaHooks(settings, targets).changes).toEqual([]);
@@ -398,7 +399,7 @@ describe('the Node.js of the hooks', () => {
   const own = 'C:/Users/me/.local/lib/forchetta-node/node.exe';
   const system = 'C:/Program Files/nodejs/node.exe';
   const has = (...found: string[]) => (path: string): boolean => found.includes(path);
-  const targets = (node: string) => ({ port: 47821, hookScript: '', permissionScript: '', guardScript: '', windows: { node, hookJs: 'C:/Users/me/.local/lib/forchetta/dist/windows/forchetta-hooks.js' } });
+  const targets = (node: string) => ({ port: 47821, hookScript: '', permissionScript: '', guardScript: '', wakeScript: '', windows: { node, hookJs: 'C:/Users/me/.local/lib/forchetta/dist/windows/forchetta-hooks.js' } });
 
   it('is of a version when an update of Node.js takes its folder away', () => {
     for (const path of [winget, 'C:/Users/me/AppData/Roaming/nvm/v22.11.0/node.exe', 'C:/Users/me/AppData/Local/Volta/tools/image/node/22.11.0/node.exe', 'C:/Users/me/AppData/Local/fnm_multishells/123_456/node.exe']) expect(nodeOfAVersion(path), path).toBe(true);

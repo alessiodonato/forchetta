@@ -48,6 +48,7 @@ import { cleanCrewSpec, templateOf } from '../shared/crew.ts';
 import { mcpConfigFile } from '../shared/mcp-config.ts';
 import { Hub } from './hub.ts';
 import { Permissions } from './permissions.ts';
+import { WAKE_CHECK_MS, WAKE_WAIT_S, Wakes } from './wakes.ts';
 import { ptyProblem } from './pty.ts';
 import { isInteractiveCommand, readCommandLine } from './process.ts';
 import { Registry } from './registry.ts';
@@ -227,6 +228,8 @@ function main(): void {
   let guard: Guard | undefined;
   // What each session read and what the others changed since (daemon/coherence.ts), for the notes of the guard.
   const coherence = new Coherence();
+  // The sessions outside the terminals of Forchetta, told by their Stop hook that a file is free (daemon/wakes.ts).
+  const wakes = new Wakes();
   /** Runs a program for the guard: quickly, its output also when it exits with an error. */
   const runQuick = (file: string, args: string[]): Promise<string | undefined> =>
     new Promise((done) => {
@@ -377,6 +380,7 @@ function main(): void {
         endedInLedger.delete(id);
       }
       coherence.forget(ids);
+      wakes.forget(ids);
       loops.forget(ids);
       teams.forget(ids);
       patches.forget(ids);
@@ -393,16 +397,29 @@ function main(): void {
     const names = files.map((file) => file.file);
     const list = names.length === 1 ? names[0]! : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`;
     const byName = files[0]?.withName ?? displayName(by);
+    const text = `Forchetta: ${list} ${names.length === 1 ? 'is' : 'are'} free now ("${byName}" ended its turn). You can go on.`;
     log(`guard: ${list} free again for ${waiter.team?.label ?? waiter.project}`);
     if (waiter.control.kind === 'tmux') {
       const earlier = notices.get(waiter.id);
       if (earlier) commander?.cancel(waiter.id, earlier.commandId);
-      const text = `Forchetta: ${list} ${names.length === 1 ? 'is' : 'are'} free now ("${byName}" ended its turn). You can go on.`;
       const result = commander?.enqueueFree(waiter.id, text);
       if (result?.ok) notices.set(waiter.id, { commandId: result.command.id, paths: new Set([...(earlier?.paths ?? []), ...files.map((file) => file.path)]) });
       return;
     }
-    hub?.notify({ agentId: waiter.id, kind: 'free', title: `${displayName(waiter)} can go on`, body: `${list} ${names.length === 1 ? 'is' : 'are'} free: ${byName} ended its turn.` });
+    const notify = (): void =>
+      hub?.notify({ agentId: waiter.id, kind: 'free', title: `${displayName(waiter)} can go on`, body: `${list} ${names.length === 1 ? 'is' : 'are'} free: ${byName} ended its turn.` });
+    if (!wakes.free(waiter.id, text, files.map((file) => file.path))) {
+      // Its hook is not waiting: the session still works (its next Stop gets the text), or it has no such hook. You too are told.
+      notify();
+      return;
+    }
+    log(`guard: ${waiter.team?.label ?? waiter.project} woken by its Stop hook`);
+    // A Claude Code that does not wake on the hook (one without asyncRewake) does nothing: then you are told after all.
+    const wokeAt = Date.now();
+    setTimeout(() => {
+      const agent = registry.agents.get(waiter.id);
+      if (agent && agent.state !== 'ended' && agent.lastEvent.at < wokeAt) notify();
+    }, WAKE_CHECK_MS).unref();
   };
   guard = new Guard({
     agents: () => registry.agents.values(),
@@ -1101,6 +1118,11 @@ function main(): void {
       log(`guard: note for ${name} (${payload.tool_name}): ${context.split('\n')[0]!.slice(0, 160)}`);
       return hookOutput({ context });
     },
+    // In its own terminals Forchetta types the notice (freed, above); the Stop of a subagent is not the session's.
+    wake: (agent, payload, seconds) =>
+      payload.hook_event_name === 'Stop' && !payload.agent_id && agent.control.kind !== 'tmux' && agent.state !== 'ended'
+        ? wakes.wait(agent.id, (agent.heldBack?.length ?? 0) > 0, Math.min(seconds > 0 ? seconds : WAKE_WAIT_S, WAKE_WAIT_S) * 1000)
+        : undefined,
     onRateLimits: (windows, agent) => {
       const info = limits.take(windows, Date.now(), agent?.usage ? { agentId: agent.id, usd: agent.usage.usd } : undefined);
       if (info) hub?.setLimits(info);
@@ -1162,6 +1184,7 @@ function main(): void {
       for (const file of files) {
         coherence.wrote(agent.id, file, edit && edit.file === file ? edit : undefined);
         guard?.wrote(agent, file);
+        wakes.wrote(agent.id, file);
         const notice = notices.get(agent.id);
         if (notice?.paths.has(file)) {
           commander?.cancel(agent.id, notice.commandId);

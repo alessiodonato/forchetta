@@ -28,12 +28,18 @@ import { type RateLimits, rateLimitsOf } from './limits.ts';
 // the decision of the guard as Claude Code reads it, or with an empty body (daemon/guard.ts). It applies nothing:
 // the same event comes through /forchetta/hook too.
 //
+// /forchetta/wake takes the Stop of bin/forchetta-wake, which runs in the background. It answers at once with an empty
+// body when there is nothing to tell the session; for a session outside the terminals of Forchetta that the guard
+// held back on a file, it answers when the file is free, with the text for Claude (daemon/wakes.ts). It applies
+// nothing either.
+//
 // /api/* is for the CLI and the app, with the token of var/daemon.json. /api/attach takes the bytes of a file, not JSON. /open gives that token to a page in a browser,
 // for a code of `forchetta open` (daemon/open-codes.ts).
 
 export const HOOK_PATH = '/forchetta/hook';
 export const PERMISSION_PATH = '/forchetta/permission';
 export const GUARD_PATH = '/forchetta/guard';
+export const WAKE_PATH = '/forchetta/wake';
 /** The input of the status line, from bin/forchetta-statusline: the cost of the session. */
 export const STATUS_PATH = '/forchetta/status';
 /** Where the page of a browser trades the code of `forchetta open` for the token. */
@@ -64,6 +70,11 @@ export interface ServerOptions {
   onRateLimits?: (limits: RateLimits, agent?: Agent) => void;
   /** The guard: what to answer before a tool that writes files or runs a command; undefined lets it go. */
   guard?: (agent: Agent, payload: HookPayload) => object | undefined | Promise<object | undefined>;
+  /**
+   * The Stop hook that wakes a session (daemon/wakes.ts): the text it gets, now or later, and what to do if it goes
+   * away first; undefined: nothing to tell. `seconds` is how long the hook waits at most.
+   */
+  wake?: (agent: Agent, payload: HookPayload, seconds: number) => { answer: Promise<string | undefined>; cancel: () => void } | undefined;
   /**
    * The page in a browser, where there is no app (Linux, WSL): the codes of `forchetta open`, made for the CLI and
    * traded once by the page for the token; at localhost too, in WSL. Undefined on a Mac: the app has the token.
@@ -232,7 +243,8 @@ function forRecord(raw: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** The routes of the hooks of Claude Code: only on the socket of the private folder (DaemonServer.hooks). */
-const isHookRoute = (path: string): boolean => path === HOOK_PATH || path === PERMISSION_PATH || path === GUARD_PATH || path === STATUS_PATH || path.startsWith(`${PERMISSION_PATH}/`);
+const isHookRoute = (path: string): boolean =>
+  path === HOOK_PATH || path === PERMISSION_PATH || path === GUARD_PATH || path === WAKE_PATH || path === STATUS_PATH || path.startsWith(`${PERMISSION_PATH}/`);
 
 /**
  * The server of the daemon on 127.0.0.1 (the page, its WebSocket, /api with the token), and `hooks`: the same
@@ -328,6 +340,35 @@ export function createDaemonServer(options: ServerOptions): DaemonServer {
         log(`guard: ${String(error)}`, 'error');
       }
       return decision ? send(res, 200, decision) : send(res, 200);
+    }
+
+    if (url.pathname === WAKE_PATH) {
+      if (req.method !== 'POST') return send(res, 405);
+      if (req.headers.origin !== undefined) return send(res, 403);
+      const type = req.headers['content-type'];
+      if (type !== undefined && !/^application\/json\b/i.test(type)) return send(res, 415);
+      const body = await readBody(req);
+      let waiting: ReturnType<NonNullable<ServerOptions['wake']>>;
+      try {
+        const slim = body ? slimPayload(JSON.parse(body.toString('utf8'))) : undefined;
+        const payload = slim ? ownPaths(slim) : undefined;
+        const agent = payload ? registry.lookup(payload, hookMeta(req.headers)) : undefined;
+        if (payload && agent) waiting = options.wake?.(agent, payload, Number(header(req.headers, 'x-forchetta-wait')));
+      } catch (error) {
+        log(`wake: ${String(error)}`, 'error');
+      }
+      if (!waiting) return send(res, 200);
+      // The hook went away before the answer: Claude Code ends it at its timeout, or when the session ends.
+      res.on('close', () => {
+        if (!res.writableEnded) waiting?.cancel();
+      });
+      if (req.socket.destroyed) waiting.cancel();
+      const text = await waiting.answer;
+      if (res.writableEnded || res.destroyed) return;
+      if (!text) return send(res, 200);
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': Buffer.byteLength(text), 'Cache-Control': 'no-store' });
+      res.end(text);
+      return;
     }
 
     if (url.pathname === STATUS_PATH) {

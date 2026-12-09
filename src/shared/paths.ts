@@ -120,6 +120,7 @@ export interface Paths {
   hookScript: string;
   permissionScript: string;
   guardScript: string;
+  wakeScript: string;
   statusScript: string;
   startScript: string;
   /** The status line command you had, run by bin/forchetta-statusline. */
@@ -168,6 +169,7 @@ export function pathsFor(varDir: string, root = ROOT, windows = WINDOWS): Paths 
     hookScript: join(root, 'bin', 'forchetta-hook'),
     permissionScript: join(root, 'bin', 'forchetta-permission'),
     guardScript: join(root, 'bin', 'forchetta-guard'),
+    wakeScript: join(root, 'bin', 'forchetta-wake'),
     statusScript: join(root, 'bin', 'forchetta-statusline'),
     startScript: join(root, 'bin', 'forchetta-start'),
     statusCommand: join(varDir, 'statusline-command'),

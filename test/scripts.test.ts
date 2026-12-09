@@ -64,7 +64,7 @@ describe('the private folder of the scripts', () => {
   it('is found the same way by each of them', () => {
     const rule = (file: string): string | undefined => /root=\$\(cd[\s\S]*?\nfi\nsocket=.*\n/.exec(readFileSync(file, 'utf8'))?.[0];
     expect(rule(paths.hookScript)).toBeDefined();
-    for (const file of [paths.permissionScript, paths.guardScript, paths.statusScript]) expect(rule(file)).toBe(rule(paths.hookScript));
+    for (const file of [paths.permissionScript, paths.guardScript, paths.wakeScript, paths.statusScript]) expect(rule(file)).toBe(rule(paths.hookScript));
   });
 });
 
@@ -256,6 +256,95 @@ describe('bin/forchetta-permission', () => {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     expect(stdout).toBe('');
+  });
+});
+
+describe('bin/forchetta-wake', () => {
+  const input = '{"hook_event_name":"Stop","session_id":"abc","stop_hook_active":false}';
+  const TEXT = 'Forchetta: src/api.ts is free now ("alfa" ended its turn). You can go on.';
+
+  /** A daemon on the socket that answers the wake with this status and body, after this long. */
+  async function daemon(status: number, body: string, ms = 0) {
+    const seen: Array<{ method?: string; url?: string; headers: IncomingHttpHeaders; body: string }> = [];
+    const server = createServer((req, res) => {
+      let text = '';
+      req.on('data', (chunk: Buffer) => (text += chunk.toString()));
+      req.on('end', () => {
+        seen.push({ method: req.method, url: req.url, headers: req.headers, body: text });
+        setTimeout(() => {
+          res.statusCode = status;
+          res.end(body);
+        }, ms);
+      });
+    });
+    const varDir = await onSocket(server);
+    return { seen, varDir, close: () => new Promise((resolve) => server.close(resolve)) };
+  }
+
+  it('prints nothing and exits 0 at once when the daemon is not running', async () => {
+    const result = await run(paths.wakeScript, ['1'], BASE_ENV, input);
+    expect(result).toMatchObject({ code: 0, stdout: '', stderr: '' });
+    expect(result.ms).toBeLessThan(1500);
+  });
+
+  it('exits 0 with nothing to say when the daemon answers with nothing', async () => {
+    const fake = await daemon(200, '');
+    const result = await run(paths.wakeScript, ['1', '30'], { ...BASE_ENV, FORCHETTA_VAR: fake.varDir, CLAUDE_PID: '777' }, input);
+    await fake.close();
+    expect(result).toMatchObject({ code: 0, stdout: '', stderr: '' });
+    expect(fake.seen.map((request) => `${request.method} ${request.url}`)).toEqual(['POST /forchetta/wake']);
+    expect(fake.seen[0]?.body).toBe(input);
+    expect(fake.seen[0]?.headers['x-forchetta-wait']).toBe('30');
+    expect(fake.seen[0]?.headers['x-forchetta-claude-pid']).toBe('777');
+  });
+
+  it('when the file is free, prints the text on stderr and exits 2: Claude Code wakes the session with it', async () => {
+    const fake = await daemon(200, TEXT, 300);
+    const result = await run(paths.wakeScript, ['1', '30'], { ...BASE_ENV, FORCHETTA_VAR: fake.varDir }, input);
+    await fake.close();
+    expect(result).toMatchObject({ code: 2, stdout: '', stderr: TEXT });
+  });
+
+  it('wakes nobody with the answer of a daemon that does not know the route', async () => {
+    const fake = await daemon(404, 'Not Found');
+    const result = await run(paths.wakeScript, ['1', '30'], { ...BASE_ENV, FORCHETTA_VAR: fake.varDir }, input);
+    await fake.close();
+    expect(result).toMatchObject({ code: 0, stdout: '', stderr: '' });
+  });
+
+  it('takes a wait that is not a number for the default one, and does not fail on it', async () => {
+    const fake = await daemon(200, '');
+    const result = await run(paths.wakeScript, ['1', '1+1'], { ...BASE_ENV, FORCHETTA_VAR: fake.varDir }, input);
+    await fake.close();
+    expect(result).toMatchObject({ code: 0, stderr: '' });
+    expect(fake.seen[0]?.headers['x-forchetta-wait']).toBe('3540');
+  });
+
+  it('ends its wait when Claude Code ends it, so the daemon sees the connection close', async () => {
+    let closed: () => void = () => {};
+    let waiting: () => void = () => {};
+    const connectionClosed = new Promise<void>((resolve) => (closed = resolve));
+    const hookWaits = new Promise<void>((resolve) => (waiting = resolve));
+    const server = createServer((req, res) => {
+      req.resume();
+      req.on('end', () => {
+        res.on('close', () => closed());
+        waiting();
+      });
+    });
+    const varDir = await onSocket(server);
+    const child = spawn(paths.wakeScript, ['1', '30'], { env: { ...BASE_ENV, FORCHETTA_VAR: varDir } });
+    child.stdin.end(input);
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => (stderr += chunk.toString()));
+    const exited = new Promise<number | null>((resolve) => child.on('exit', (code) => resolve(code)));
+    await hookWaits;
+    child.kill('SIGTERM');
+    expect(await exited).toBe(0);
+    await connectionClosed;
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+    expect(stderr).toBe('');
   });
 });
 

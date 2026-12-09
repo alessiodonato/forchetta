@@ -1,0 +1,60 @@
+#!/bin/sh
+# Hook of Forchetta for Stop, which Claude Code runs in the background with asyncRewake. A session outside the
+# terminals of Forchetta (another terminal, the Desktop app, an editor) that the guard held back on a file is told
+# here that the file is free: Forchetta cannot type it, as it does in its own terminals. The daemon answers at once
+# with nothing when there is nothing to tell; else, when the file is free, with the text for Claude, which this hook
+# prints on stderr before it exits 2. Claude Code then wakes the session with it, also when it is idle.
+#
+# Daemon off, an older daemon, any error: it prints nothing and exits 0. The timeout of the hook in settings.json
+# must be longer than the wait (second argument, in seconds).
+# The private folder of Forchetta, by the rule of src/shared/paths.ts: the daemon listens for the hooks on a socket
+# there (0700, so no other user or app can be in its place).
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+if [ -n "${FORCHETTA_VAR:-}" ]; then
+  data=$FORCHETTA_VAR
+elif [ -e "$root/.git" ]; then
+  data="$root/var"
+elif [ -d /System/Library/CoreServices ]; then
+  # A Mac; below, Linux (the one of WSL too). No program is started to tell: this runs at every tool call.
+  data="$HOME/Library/Application Support/Forchetta"
+else
+  data="$HOME/.local/share/forchetta"
+fi
+socket="$data/hooks.sock"
+# A daemon from before the socket (0.9.12 and older) listens for the hooks on its port: the port, until it is
+# restarted. Once a newer daemon has run in this folder (it writes data-version), only the socket, also when the
+# daemon is off: nobody can stand in its place.
+port=${1:-47821}
+if [ -S "$socket" ] || [ -e "$data/data-version" ]; then
+  via=--unix-socket target=$socket base=http://localhost
+else
+  via=--noproxy target='*' base="http://127.0.0.1:$port"
+fi
+limit=${2:-3540}
+# Exit code 2 wakes Claude with what is on stderr: nothing here may fail with it, so no arithmetic on a bad argument.
+case "$limit" in '' | *[!0-9]*) limit=3540 ;; esac
+answer=$(mktemp "${TMPDIR:-/tmp}/forchetta-wake.XXXXXX" 2>/dev/null) || exit 0
+child=
+trap 'if [ -n "$child" ]; then kill "$child" 2>/dev/null; fi; rm -f "$answer"; exit 0' HUP INT TERM
+# In the background, so that the trap can stop it when Claude Code ends this hook; the input goes to it on fd 3,
+# since a command in the background of a script reads /dev/null otherwise. --fail: a daemon without this route says
+# 404, and that is not a text for Claude.
+exec 3<&0
+/usr/bin/curl --silent --fail --max-time "$((limit + 5))" "$via" "$target" \
+  --header 'Content-Type: application/json' \
+  --header "X-Forchetta-Pid: ${PPID:-}" \
+  --header "X-Forchetta-Claude-Pid: ${CLAUDE_PID:-}" \
+  --header "X-Forchetta-Pane: ${TMUX_PANE:-}" \
+  --header "X-Forchetta-Agent: ${FORCHETTA_AGENT:-}" \
+  --header "X-Forchetta-Wait: $limit" \
+  --output "$answer" --data-binary @- "$base/forchetta/wake" <&3 2>/dev/null &
+child=$!
+wait "$child"
+child=
+if [ -s "$answer" ]; then
+  cat "$answer" >&2
+  rm -f "$answer"
+  exit 2
+fi
+rm -f "$answer"
+exit 0
