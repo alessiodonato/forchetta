@@ -6,13 +6,13 @@ import type { Store } from './store.ts';
 // are. Only with a mouse: a finger scrolls.
 
 /** How far the mouse moves with the button down before it is a drag, not a click. */
-const DRAG_PX = 6;
+export const DRAG_PX = 6;
 /** Near an edge of what scrolls, it scrolls: from this far, this much for each frame. */
 const EDGE_PX = 44;
 const SCROLL_PX = 12;
 
 /** What keeps its own press: buttons, fields, links. */
-const OWN_PRESS = 'button:not([data-drag-handle]), input, textarea, select, a, label, [contenteditable], .team-editor, .permission, .command-bar';
+export const OWN_PRESS = 'button:not([data-drag-handle]), input, textarea, select, a, label, [contenteditable], .team-editor, .permission, .command-bar';
 
 export interface Slot {
   id: string;

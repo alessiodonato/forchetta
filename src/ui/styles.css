@@ -5395,6 +5395,16 @@ body.reordering * {
   box-shadow: 0 5px 0 -3px var(--claude);
 }
 
+/* A pane takes its header in your hand (swap.ts); the one it goes onto is outlined, and the two change places. */
+.panes[data-swap] > .pane > .pane-head {
+  cursor: grab;
+}
+
+.panes > [data-drop='swap'] {
+  border-color: var(--claude);
+  box-shadow: 0 0 0 2px var(--claude);
+}
+
 /* ——— Your messages in a terminal ——— */
 
 /* Over what xterm.js draws, and deaf to the mouse: a band so light that the text under it keeps its color, and a bar. */

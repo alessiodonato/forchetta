@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { closePane, emptyPanes, focusKey, isFocusReport, keyInput, layoutFor, leastRecentlyUsed, openPane, type PaneState, prunePanes, replacePane, takeKey, usePane } from '../src/ui/layout.ts';
+import {
+  closePane,
+  emptyPanes,
+  focusKey,
+  isFocusReport,
+  keyInput,
+  largePane,
+  layoutFor,
+  leastRecentlyUsed,
+  openPane,
+  pageOrder,
+  type PaneState,
+  prunePanes,
+  replacePane,
+  swapPanes,
+  takeKey,
+  toLargePane,
+  usePane,
+} from '../src/ui/layout.ts';
 
 const openAll = (ids: string[], policy: 'lru' | 'chiedi' = 'lru'): PaneState =>
   ids.reduce((state, id, index) => openPane(state, id, 1000 + index, policy), emptyPanes());
@@ -111,6 +129,72 @@ describe('layouts', () => {
 
   it('4: two by two in the order they were opened', () => {
     expect(layoutFor(openAll(['a', 'b', 'c', 'd']))).toMatchObject({ areas: '"p0 p1" "p2 p3"', place: { a: 'p0', b: 'p1', c: 'p2', d: 'p3' } });
+  });
+});
+
+describe('changing places', () => {
+  it('swaps two panes side by side, and two of four, with nothing else moving and the keyboard where it was', () => {
+    const two = openAll(['a', 'b']);
+    const swapped = swapPanes(two, 'b', 'a', 9000);
+    expect(layoutFor(swapped).place).toEqual({ b: 'p0', a: 'p1' });
+    expect(swapped.active).toBe(two.active);
+    expect(swapped.activatedAt).toBe(two.activatedAt);
+    expect(layoutFor(swapPanes(openAll(['a', 'b', 'c', 'd']), 'd', 'a', 9000)).place).toEqual({ d: 'p0', b: 'p1', c: 'p2', a: 'p3' });
+  });
+
+  it('3: dragged onto the large pane, a small one goes there and takes the keyboard; the large one takes its place', () => {
+    // c large, a on top, b under it.
+    const three = openAll(['a', 'b', 'c']);
+    expect(largePane(three)).toBe('c');
+    const swapped = swapPanes(three, 'b', 'c', 9000);
+    expect(layoutFor(swapped).place).toEqual({ b: 'big', a: 'top', c: 'bottom' });
+    expect(swapped.active).toBe('b');
+    expect(focusKey(swapped, 'b')).toBe(9000);
+    // The other way round, the large one dragged onto a small one, is the same swap.
+    expect(layoutFor(swapPanes(three, 'c', 'a', 9000)).place).toEqual({ a: 'big', c: 'top', b: 'bottom' });
+  });
+
+  it('3: two small ones swap, with the large one and the keyboard where they were', () => {
+    const three = openAll(['a', 'b', 'c']);
+    const swapped = swapPanes(three, 'a', 'b', 9000);
+    expect(layoutFor(swapped).place).toEqual({ c: 'big', b: 'top', a: 'bottom' });
+    expect(swapped.active).toBe('c');
+    expect(focusKey(swapped, 'c')).toBe(focusKey(three, 'c'));
+  });
+
+  it('brings a pane into the large place from its menu: only in the layout of three, and not the large one itself', () => {
+    const three = openAll(['a', 'b', 'c']);
+    const brought = toLargePane(three, 'a', 9000);
+    expect(layoutFor(brought).place).toEqual({ a: 'big', c: 'top', b: 'bottom' });
+    expect(brought.active).toBe('a');
+    expect(toLargePane(three, 'c', 9000)).toBe(three);
+    const two = openAll(['a', 'b']);
+    expect(largePane(two)).toBeUndefined();
+    expect(toLargePane(two, 'a', 9000)).toBe(two);
+    expect(largePane(openAll(['a', 'b', 'c', 'd']))).toBeUndefined();
+  });
+
+  it('ignores a pane dropped on itself, or one that is not open', () => {
+    const three = openAll(['a', 'b', 'c']);
+    expect(swapPanes(three, 'a', 'a', 9000)).toBe(three);
+    expect(swapPanes(three, 'a', 'z', 9000)).toBe(three);
+  });
+
+  it('keeps the places when a pane closes or a fifth one comes', () => {
+    let state = swapPanes(openAll(['a', 'b', 'c', 'd']), 'a', 'd', 9000);
+    expect(state.open).toEqual(['d', 'b', 'c', 'a']);
+    state = openPane(state, 'e', 9500, 'lru');
+    // a, opened first, was just moved: b is the one used longest ago, and e takes its place.
+    expect(layoutFor(state).place).toEqual({ d: 'p0', e: 'p1', c: 'p2', a: 'p3' });
+    expect(closePane(state, 'e').open).toEqual(['d', 'c', 'a']);
+  });
+
+  it('keeps the terminals in the page in the order they came, whatever their places', () => {
+    expect(pageOrder([], ['a', 'b'])).toEqual(['a', 'b']);
+    expect(pageOrder(['a', 'b', 'c'], ['c', 'b', 'a'])).toEqual(['a', 'b', 'c']);
+    // Closed ones go; a new one comes last, also in the place of another.
+    expect(pageOrder(['a', 'b', 'c'], ['a', 'e', 'c'])).toEqual(['a', 'c', 'e']);
+    expect(pageOrder(['a', 'b', 'c'], ['c', 'a'])).toEqual(['a', 'c']);
   });
 });
 

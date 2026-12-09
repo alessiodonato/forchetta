@@ -21,7 +21,7 @@ import type { UpdateInfo } from '../shared/updates.ts';
 import { panesBefore } from './reload.ts';
 import { teamFileName, teamFileOf } from '../shared/team-file.ts';
 import { shell } from './connection.ts';
-import { cancelAsking, closePane, emptyPanes, openPane, type PaneState, prunePanes, replacePane, usePane } from './layout.ts';
+import { cancelAsking, closePane, emptyPanes, openPane, type PaneState, prunePanes, replacePane, swapPanes, toLargePane, usePane } from './layout.ts';
 
 // What the page knows: the agents sent by the daemon, the open panes, whether the connection is up, whether the
 // window can be seen. Changes replace only the agents that changed, so unchanged boxes keep their object and
@@ -652,6 +652,16 @@ export class Store {
   close(id: string): void {
     if (isShellId(id)) return this.closeShell(id);
     this.set({ panes: closePane(this.state.panes, id), ...(this.state.selection?.agentId === id ? { selection: undefined, selectionSend: undefined } : {}) });
+  }
+
+  /** Two panes change places: one dragged onto the other by its header (ui/swap.ts). */
+  swap(dragged: string, onto: string): void {
+    this.set({ panes: swapPanes(this.state.panes, dragged, onto, Date.now()) });
+  }
+
+  /** A pane into the large place, from its menu: it swaps with the one there. */
+  toLarge(id: string): void {
+    this.set({ panes: toLargePane(this.state.panes, id, Date.now()) });
   }
 
   /** A command of a box. /clear goes only with confirmed: the box asked first. */

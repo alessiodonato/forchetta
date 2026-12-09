@@ -5,6 +5,9 @@
 // three, the activated one is the large one, and its terminal takes the keyboard. A pane is used whenever you type
 // or click in it: that only counts for choosing which pane a fifth session replaces. Typing in a small pane must
 // not make the layout jump, and using a pane must never move the keyboard to another one.
+//
+// Two panes change places when you drag one onto the other by its header, or bring one into the large place from its
+// menu: the layout stays the same, only the two move.
 
 import { isShellId } from '../shared/shells.ts';
 
@@ -13,7 +16,10 @@ export const MAX_PANES = 4;
 export type ReplacePolicy = 'lru' | 'chiedi';
 
 export interface PaneState {
-  /** Open agents, in the order they were opened: their order in the page, which stays while they stay open. */
+  /**
+   * Open agents, in the order of their places: the order they were opened, until two change places (swapPanes). The page
+   * keeps its own order of them, so that a terminal is never moved in it (pageOrder).
+   */
   open: string[];
   /** The pane activated last. */
   active?: string;
@@ -84,6 +90,41 @@ export function prunePanes(state: PaneState, exists: (id: string) => boolean): P
   return next;
 }
 
+/** The pane in the large place: only the layout of three has one, the activated pane (the first when none is). */
+export function largePane(state: PaneState): string | undefined {
+  if (state.open.length !== 3) return undefined;
+  return state.active && state.open.includes(state.active) ? state.active : state.open[0];
+}
+
+/**
+ * Two panes change places: `a` is the one you moved, and counts as used, so that a fifth pane does not take its place next.
+ * When one of them is in the large place, the other one goes there and is activated: its terminal takes the keyboard, as
+ * when you click its box. Nothing else moves.
+ */
+export function swapPanes(state: PaneState, a: string, b: string, now: number): PaneState {
+  if (a === b || !state.open.includes(a) || !state.open.includes(b)) return state;
+  const open = state.open.map((id) => (id === a ? b : id === b ? a : id));
+  const large = largePane(state);
+  const into = large === a ? b : large === b ? a : undefined;
+  const used = { ...state.used, [a]: now, ...(into === undefined ? {} : { [into]: now }) };
+  return into === undefined ? { ...state, open, used } : { ...state, open, used, active: into, activatedAt: now };
+}
+
+/** A pane into the large place, from its menu: it swaps with the one there. The same pane when there is none, or it is that one. */
+export function toLargePane(state: PaneState, id: string, now: number): PaneState {
+  const large = largePane(state);
+  return large === undefined || large === id ? state : swapPanes(state, id, large, now);
+}
+
+/**
+ * The order of the panes in the page: the one they came in, with the closed ones gone and the new ones last. Their places
+ * come from the grid, so changing places moves no terminal in the page, where it would lose the keyboard and its scroll.
+ */
+export const pageOrder = (before: readonly string[], open: readonly string[]): string[] => [
+  ...before.filter((id) => open.includes(id)),
+  ...open.filter((id) => !before.includes(id)),
+];
+
 export interface Layout {
   columns: string;
   rows: string;
@@ -94,7 +135,7 @@ export interface Layout {
 
 /**
  * 1: the whole area. 2: side by side. 3: the activated one large on the left, the other two stacked on the right.
- * 4: two by two, in the order they were opened.
+ * 4: two by two. The places go in the order of `open`.
  */
 export function layoutFor(state: PaneState): Layout {
   const open = state.open;
@@ -106,7 +147,7 @@ export function layoutFor(state: PaneState): Layout {
     case 2:
       return { columns: '1fr 1fr', rows: '1fr', areas: '"p0 p1"', place: { [open[0]!]: 'p0', [open[1]!]: 'p1' } };
     case 3: {
-      const big = state.active && open.includes(state.active) ? state.active : open[0]!;
+      const big = largePane(state)!;
       const [first, second] = open.filter((id) => id !== big);
       return { columns: '3fr 2fr', rows: '1fr 1fr', areas: '"big top" "big bottom"', place: { [big]: 'big', [first!]: 'top', [second!]: 'bottom' } };
     }

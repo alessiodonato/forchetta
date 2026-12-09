@@ -35,9 +35,11 @@ interface Props {
   store: Store;
   onClose: (id: string) => void;
   onUse: (id: string) => void;
+  /** Into the large place, from the menu: only for a pane that is not in it, in the layout of three. */
+  onToLarge?: (id: string) => void;
 }
 
-export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Props) {
+export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLarge }: Props) {
   const [status, setStatus] = useState<TerminalStatus>('connecting');
   const [ask, setAsk] = useState<Ask>();
   const head = useRef<HTMLElement>(null);
@@ -126,7 +128,16 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse }: Prop
             </>
           )}
         </div>
-        <PaneMenu agent={agent} store={store} ended={ended} hidden={fold < FOLD_ACTIONS} withShown={fold >= FOLD_SHOWN} onAsk={setAsk} onAttach={canAttach ? choose : undefined} />
+        <PaneMenu
+          agent={agent}
+          store={store}
+          ended={ended}
+          folded={fold >= FOLD_ACTIONS}
+          withShown={fold >= FOLD_SHOWN}
+          onAsk={setAsk}
+          onAttach={canAttach ? choose : undefined}
+          onLarge={onToLarge ? () => onToLarge(agent.id) : undefined}
+        />
         <button class="pane-close" type="button" title="Close the pane: the session goes on" aria-label="Close the pane" onClick={() => onClose(agent.id)}>
           ✕
         </button>

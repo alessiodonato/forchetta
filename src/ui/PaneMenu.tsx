@@ -5,7 +5,8 @@ import { artifactName, menuPlace, openLink } from './Artifacts.tsx';
 import type { Ask } from './Commands.tsx';
 import type { Store } from './store.ts';
 
-// "⋯" in the header of a pane: what has no room in it. The ✕ beside it always has.
+// "⋯" in the header of a pane: what has no room in it, and, in the layout of three, the way into the large place. The ✕
+// beside it always has room.
 
 interface Item {
   /** The same while its name changes ("162 files", "163 files"): what has the focus keeps it. */
@@ -15,9 +16,14 @@ interface Item {
   run: () => void;
 }
 
-/** What the menu has: the actions, and, when they are folded too, what the session has to show. */
-export function menuItems(agent: Agent, store: Store, withShown: boolean, ended: boolean, onAsk: (ask: Ask) => void, onAttach?: () => void): Item[] {
+/**
+ * What the menu has: the way into the large place, when the pane can go there; the actions, when they have no room in the
+ * header (`folded`); and, when that is folded too, what the session has to show.
+ */
+export function menuItems(agent: Agent, store: Store, withShown: boolean, ended: boolean, onAsk: (ask: Ask) => void, onAttach?: () => void, onLarge?: () => void, folded = true): Item[] {
   const items: Item[] = [];
+  if (onLarge) items.push({ key: 'large', name: 'to the large pane', what: 'it swaps places with the one there', run: onLarge });
+  if (!folded) return items;
   if (withShown) {
     const subagents = agent.subagents?.length ?? 0;
     const files = agent.filesChanged ?? 0;
@@ -36,11 +42,32 @@ export function menuItems(agent: Agent, store: Store, withShown: boolean, ended:
   return items;
 }
 
-/** Hidden, it is still here: the header is measured with nothing folded each time its labels change, and an open menu must stay. */
-export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk, onAttach }: { agent: Agent; store: Store; withShown: boolean; ended: boolean; hidden: boolean; onAsk: (ask: Ask) => void; onAttach?: () => void }) {
+/**
+ * Hidden, it is still here: the header is measured with nothing folded each time its labels change, and an open menu must
+ * stay. It shows when the actions are folded (`folded`), or when the pane can go into the large place.
+ */
+export function PaneMenu({
+  agent,
+  store,
+  withShown,
+  ended,
+  folded,
+  onAsk,
+  onAttach,
+  onLarge,
+}: {
+  agent: Agent;
+  store: Store;
+  withShown: boolean;
+  ended: boolean;
+  folded: boolean;
+  onAsk: (ask: Ask) => void;
+  onAttach?: () => void;
+  onLarge?: () => void;
+}) {
   const [place, setPlace] = useState<ReturnType<typeof menuPlace>>();
   // As it was when it opened: the header folds and unfolds to be measured, and the menu must not change under the pointer.
-  const [all, setAll] = useState(false);
+  const [kept, setKept] = useState({ shown: false, folded: true });
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const open = place !== undefined;
@@ -75,8 +102,8 @@ export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk, onAtta
     event.stopPropagation();
   };
 
-  const items = menuItems(agent, store, open ? all : withShown, ended, onAsk, onAttach);
-  // An ended session with nothing to show.
+  const items = menuItems(agent, store, open ? kept.shown : withShown, ended, onAsk, onAttach, onLarge, open ? kept.folded : folded);
+  // An ended session with nothing to show, or a header with room for everything and no large place to go to.
   if (items.length === 0) return null;
 
   return (
@@ -85,15 +112,15 @@ export function PaneMenu({ agent, store, withShown, ended, hidden, onAsk, onAtta
         ref={button}
         type="button"
         class="pane-more"
-        hidden={hidden}
+        hidden={!folded && !onLarge}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="More"
-        title="More: what has no room here"
+        title={folded ? 'More: what has no room here' : 'More: to the large pane'}
         onClick={() => {
           if (open) setPlace(undefined);
           else if (button.current) {
-            setAll(withShown);
+            setKept({ shown: withShown, folded });
             setPlace(menuPlace(button.current.getBoundingClientRect(), { width: window.innerWidth, height: window.innerHeight }));
           }
         }}
