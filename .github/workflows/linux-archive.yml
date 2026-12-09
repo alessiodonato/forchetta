@@ -385,7 +385,9 @@ jobs:
               & $forchetta update --page
               $code = $LASTEXITCODE
               $state = Get-Content -Raw (Join-Path $userHome '.local\share\forchetta\update-run.json')
-              if ($code -ne 0 -or $state -notmatch '"state": "done"') { throw "the click of ${before}: $code $state" }
+              # Done, or in place with other hooks (0.13.3 added the one that wakes a session): those wait for Apply in the
+              # page, and the setup below puts them.
+              if ($code -ne 0 -or $state -notmatch '"state": "(done|hooks)"') { throw "the click of ${before}: $code $state" }
               Remove-Item Env:FORCHETTA_UPDATE_SOURCE
             }
             if ((& $forchetta --version) -ne $version) { throw "$before was not updated" }
