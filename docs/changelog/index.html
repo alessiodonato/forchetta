@@ -180,6 +180,20 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.13.3">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.3">0.13.3</a></strong><time datetime="2026-12-09">9 Dec 2026</time></p>
+    <div class="what">
+      <h2>Panes that swap, and sessions outside Forchetta that go on by themselves</h2>
+      <p>Drag a pane by its header onto another one and the two change places; with three, <strong>to the large pane</strong> in the ⋯ of a small one swaps it with the large one. A session that Forchetta cannot type into, like <code>claude</code> in another terminal, held back by the guard, now goes on by itself when the file is free: a new Stop hook wakes it. A request to a member of a team idle for long no longer stays typed in its prompt, and one refused by the hook of another tool goes again instead of counting as delivered.</p>
+      <p class="more"><a href="../manual.html#terminals">The panes, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/ae07d0da4165d5ffe673817b8a97b680e92b9841"><code>ae07d0d</code></a><span>Panes: drag one onto another to swap them, or bring one into the large pane</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/ae8d43da49fc9c24b7cd93f587a6ac64f10a2461"><code>ae8d43d</code></a><span>Guard: a session outside tmux goes on by itself when its file is free</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/bef4497df1984e5f67fdd096be3d6f1bf59dfed7"><code>bef4497</code></a><span>Teams: a request waits for a slow prompt, and goes again when a hook refuses it</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.2">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.2">0.13.2</a></strong><time datetime="2026-12-03">3 Dec 2026</time></p>
