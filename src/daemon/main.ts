@@ -520,6 +520,8 @@ function main(): void {
       const ending = promptEndingIn(await transcriptTail(agent.transcriptPath), at - 1_500, prompt);
       if (ending && registry.refusePrompt(agent.id, at, ending.reason)) {
         log(`prompt of ${agent.team?.label ?? agent.project} refused by a hook (${ending.kind}): no turn`);
+        // A request of a team, or another text of the queue, that its UserPromptSubmit confirmed: not delivered.
+        commander?.refused(agent, prompt, ending.reason);
       }
     } catch {
       // No transcript to read: the reconciliation with claude agents corrects the state when the hooks are quiet.

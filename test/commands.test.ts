@@ -206,13 +206,28 @@ describe('commands of the box', () => {
     expect(tmux.typed).toEqual([]);
   });
 
-  it('does not press Enter when the prompt does not show the command as typed', async () => {
+  it('does not press Enter when the prompt does not show the command as typed, and gives up after a minute', async () => {
     setup();
+    commander.stop();
+    let now = 1_000_000;
+    commander = new Commander({ registry, tmux, log: (line) => logs.push(line), sleep: async () => {}, settleMs: 0, tickMs: 60_000, typingQuietMs: 10_000, now: () => now });
     tmux.echo = false;
     commander.enqueue(A, 'compact');
     await settle();
-    expect(status(A)).toBe('fallito');
+    // Typed, not shown: it waits, typed, for the box to show it.
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'bloccato', reason: expect.stringContaining('slow to draw'), typedAt: now });
     expect(tmux.enters).toEqual([]);
+    now += 30_000;
+    commander.tick();
+    await settle();
+    expect(status(A)).toBe('bloccato');
+    // A minute with nothing in the box: failed, and it was typed only once.
+    now += 31_000;
+    commander.tick();
+    await settle();
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'fallito', reason: expect.stringContaining('Enter not pressed') });
+    expect(tmux.enters).toEqual([]);
+    expect(tmux.typed).toHaveLength(1);
   });
 
   it('asks for /clear to be confirmed, and confirms it with the SessionStart of the same process', async () => {
@@ -381,6 +396,111 @@ describe('requests of a team', () => {
     await settle();
     expect(tmux.enters).toEqual(['%1']);
     expect(status(A)).toBe('inviato');
+  });
+
+  /** The box of the pane shows nothing of what is typed for this many looks after it: a session slow to draw. */
+  const drawsLate = (paneId: string, looks: number): (() => void) => {
+    const pane = tmux.panes.get(paneId)!;
+    let seen = 0;
+    let late = true;
+    const real = tmux.run.bind(tmux);
+    tmux.run = async (command, args) => {
+      if (command === 'capture-pane' && pane.input && late && seen++ < looks) return { code: 0, stdout: box(''), stderr: '' };
+      return real(command, args);
+    };
+    return () => (late = false);
+  };
+
+  it('waits for a session slow to draw: Enter as soon as the prompt shows the request, seconds later', async () => {
+    setupRequests();
+    drawsLate('%1', 7);
+    commander.enqueueRequest(A, 'Request #10 from the user:\nGo on.', { crew: 'c1', n: 10 });
+    await settle();
+    expect(tmux.enters).toEqual(['%1']);
+    expect(status(A)).toBe('inviato');
+    expect(logs.some((line) => line.includes('request #10') && line.includes('the prompt showed it after'))).toBe(true);
+  });
+
+  it('typed and not shown in time: blocked, then Enter when the box shows it, with nothing typed twice', async () => {
+    setupRequests();
+    const shown = drawsLate('%1', 1000);
+    const text = 'Request #11 from the user:\nGo on.';
+    commander.enqueueRequest(A, text, { crew: 'c1', n: 11 });
+    await settle();
+    expect(tmux.enters).toEqual([]);
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'bloccato', reason: expect.stringContaining('slow to draw') });
+    // Still not drawn at the next round: it waits, and types nothing.
+    commander.tick();
+    await settle();
+    expect(status(A)).toBe('bloccato');
+    // Drawn now: Enter.
+    shown();
+    commander.tick();
+    await settle();
+    expect(tmux.enters).toEqual(['%1']);
+    expect(tmux.typed).toHaveLength(1);
+    expect(tmux.pasted).toHaveLength(1);
+    expect(status(A)).toBe('inviato');
+    hook(A, { hook_event_name: 'UserPromptSubmit', prompt: text });
+    expect(status(A)).toBe('confermato');
+    expect(seen).toEqual(['in-coda', 'bloccato', 'inviato', 'confermato']);
+  });
+
+  it('typed and not shown in time, then sent from the terminal by hand: delivered', async () => {
+    setupRequests();
+    drawsLate('%1', 1000);
+    const text = 'Request #12 from the user:\nGo on.';
+    commander.enqueueRequest(A, text, { crew: 'c1', n: 12 });
+    await settle();
+    expect(status(A)).toBe('bloccato');
+    hook(A, { hook_event_name: 'UserPromptSubmit', prompt: text });
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'confermato', reason: 'delivered, sent from the terminal' });
+    expect(tmux.enters).toEqual([]);
+  });
+
+  it('refused by another hook after its UserPromptSubmit: blocked, sent again once, failed if refused again', async () => {
+    setupRequests();
+    const text = 'Request #13 from the user:\nGo on.';
+    commander.enqueueRequest(A, text, { crew: 'c1', n: 13 });
+    await settle();
+    hook(A, { hook_event_name: 'UserPromptSubmit', prompt: text });
+    expect(status(A)).toBe('confermato');
+    // Claude Code puts the refused prompt back into the input box.
+    const pane = tmux.panes.get('%1')!;
+    const putBack = (): void => {
+      pane.input = text;
+      pane.screen = draw(text);
+    };
+    // As the daemon does: the session back to what it was (no turn started), then the queue is told.
+    const refuse = (): void => {
+      putBack();
+      expect(registry.refusePrompt(A, registry.agents.get(A)!.lastEvent.at, 'the cache expired')).toBe(true);
+      commander.refused(registry.agents.get(A)!, text, 'the cache expired');
+    };
+    refuse();
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'bloccato', reason: expect.stringContaining('the cache expired') });
+    await settle();
+    // Enter on what is in the box: nothing typed again.
+    expect(tmux.enters).toEqual(['%1', '%1']);
+    expect(tmux.typed).toHaveLength(1);
+    expect(status(A)).toBe('inviato');
+    hook(A, { hook_event_name: 'UserPromptSubmit', prompt: text });
+    expect(status(A)).toBe('confermato');
+    refuse();
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'fallito', reason: expect.stringContaining('also when sent again') });
+    await settle();
+    expect(tmux.enters).toEqual(['%1', '%1']);
+    expect(seen).toEqual(['in-coda', 'inviato', 'confermato', 'bloccato', 'inviato', 'confermato', 'fallito']);
+  });
+
+  it('a refused prompt that is not a text of the queue changes nothing', async () => {
+    setupRequests();
+    const text = 'Request #14 from the user:\nGo on.';
+    commander.enqueueRequest(A, text, { crew: 'c1', n: 14 });
+    await settle();
+    hook(A, { hook_event_name: 'UserPromptSubmit', prompt: text });
+    commander.refused(registry.agents.get(A)!, 'something you typed', 'no');
+    expect(status(A)).toBe('confermato');
   });
 
   it('takes out control characters, and refuses an empty or too long one', () => {

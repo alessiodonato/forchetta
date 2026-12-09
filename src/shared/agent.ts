@@ -402,6 +402,14 @@ export interface QueuedCommand {
   createdAt: number;
   sentAt?: number;
   doneAt?: number;
+  /**
+   * Typed into the prompt and not sent yet: the prompt did not show it in time (a session idle for long draws late),
+   * or Claude Code put it back after a hook refused it. The next rounds press Enter once the prompt shows it, with
+   * nothing typed again (daemon/commands.ts).
+   */
+  typedAt?: number;
+  /** How many times a hook refused it after it was sent. */
+  refusals?: number;
 }
 
 /** One Claude Code process. Its session id changes with /clear; the agent, and its box, stay. */

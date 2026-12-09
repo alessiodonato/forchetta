@@ -329,6 +329,33 @@ describe('requests to a team', () => {
     expect(again.map((d) => `${d.to}:${d.status}`)).toEqual(['tester:done', 'formatter:failed']);
   });
 
+  it('a request confirmed and then refused by a hook is blocked again, and the Stop of another turn does not end it', async () => {
+    const { crews, crewId, queued } = await started();
+    crews.request(crewId, ['tester'], 'Run the tests.');
+    const delivery = () => crews.get(crewId)!.requests![0]!.deliveries.find((d) => d.to === 'tester')!;
+    const command = (status: QueuedCommand['status'], reason?: string): QueuedCommand => ({
+      id: 'cmd-1',
+      kind: 'request',
+      arg: queued[0]!.text,
+      request: queued[0]!.link,
+      status,
+      reason,
+      createdAt: 0,
+    });
+    crews.commandChanged(command('confermato', 'delivered'));
+    expect(delivery().status).toBe('working');
+    // arricurdAI refused the prompt: the queue sends it again (daemon/commands.ts, refused).
+    crews.commandChanged(command('bloccato', 'a hook refused it (the cache expired): it goes again'));
+    expect(delivery()).toMatchObject({ status: 'blocked', reason: expect.stringContaining('refused') });
+    // The Stop of a turn that was not about it ends nothing.
+    crews.hook(member('agent-2', crewId), { hook_event_name: 'Stop', session_id: 's', last_assistant_message: 'Something else.' });
+    expect(delivery().status).toBe('blocked');
+    // Sent again and taken: the next Stop ends it.
+    crews.commandChanged(command('confermato', 'delivered'));
+    crews.hook(member('agent-2', crewId), { hook_event_name: 'Stop', session_id: 's', last_assistant_message: 'All 12 tests pass.' });
+    expect(delivery()).toMatchObject({ status: 'done', answer: 'All 12 tests pass.' });
+  });
+
   it('a recipient with no session gets a failed delivery, so that you see it', async () => {
     const { crews, crewId } = await started();
     crews.enqueue = () => ({ ok: false, error: 'the session is read only or ended' });

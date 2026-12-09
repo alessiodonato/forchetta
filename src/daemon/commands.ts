@@ -23,7 +23,13 @@ import type { HookPayload } from './state.ts';
 //     closed for you. One text is not a draft: the prompt a hook refused (arricurdAI, when the cache expired),
 //     which Claude Code put back into the box. A /clear or /compact takes it out (Ctrl+U, Backspace between lines)
 //     and puts it back once done, not sent;
-//   - after typing, the box must show exactly the command, or Enter is not pressed.
+//   - after typing, the box must show exactly the command, or Enter is not pressed. A session idle for long (on a
+//     Mac short of memory, hours) draws what is typed seconds later: the box is looked at again every half second,
+//     15 s at most. One that still does not show it keeps the command "bloccato", typed: the next rounds press Enter
+//     once the box shows it, with nothing typed again, and after a minute with nothing in the box it fails.
+//
+// A hook may refuse a prompt that UserPromptSubmit already confirmed (arricurdAI, when the cache expired): the
+// command was not delivered. Claude Code puts the prompt back into the box, and Enter goes again, once (refused).
 //
 // Then a hook confirms it: PostCompact for /compact (PreCompact only says it started: Claude Code may still give
 // up, "Not enough messages to compact", with no PostCompact), SessionEnd/SessionStart "clear" for /clear. /btw has no hook
@@ -74,6 +80,8 @@ export interface CommanderOptions {
   sessionFile?: (pid: number) => Promise<SessionFile | undefined>;
   /** How often a session that restarts is looked at. */
   restartLookMs?: number;
+  /** How long the box is looked at again for a command typed that it does not show yet. */
+  drawTimeoutMs?: number;
 }
 
 export type EnqueueResult = { ok: true; command: QueuedCommand } | { ok: false; error: string };
@@ -95,6 +103,15 @@ const KEY_SETTLE_MS = 300;
 /** When to try to put back the prompt a /clear or /compact made room for: the box comes back after the command. */
 const PUT_BACK_WAITS_MS = [1500, 3000, 6000];
 const KEEP_DONE = 3;
+/** A command typed: the box is looked at again this often while it does not show it, `drawTimeoutMs` at most. */
+const DRAW_LOOK_MS = 500;
+const DRAW_TIMEOUT_MS = 15_000;
+/** A command typed that the box never showed: after this long with nothing in the box, it failed. */
+const TYPED_WAIT_MS = 60_000;
+/** Sent again after a hook refused it: once. */
+const MAX_REFUSALS = 1;
+const SLOW_DRAW = 'typed into the prompt, which does not show it yet (a session idle for long is slow to draw): Enter goes when it does';
+const NOT_SHOWN = 'the prompt does not show the command as typed: Enter not pressed, check the terminal';
 const WAITING: CommandStatus[] = ['in-coda', 'bloccato'];
 const DONE: CommandStatus[] = ['confermato', 'non-confermato', 'fallito'];
 
@@ -421,7 +438,15 @@ export class Commander {
   /** The hooks that confirm a command. */
   hook(agent: Agent, payload: HookPayload): void {
     const flight = this.inflight.get(agent.id);
-    if (!flight) return;
+    if (!flight) {
+      // Typed at an earlier round and sent from the terminal, by hand: delivered all the same.
+      const typed = this.next(agent);
+      if (typed?.typedAt !== undefined && isText(typed) && payload.hook_event_name === 'UserPromptSubmit' && (payload.prompt ?? '').trim().startsWith(requestParts(typed.arg ?? '').head)) {
+        typed.typedAt = undefined;
+        this.finish(agent, typed, 'confermato', 'delivered, sent from the terminal');
+      }
+      return;
+    }
     const event = payload.hook_event_name;
     if (flight.command.kind === 'compact' && event === 'PreCompact' && payload.trigger === 'manual') {
       flight.deadline = this.now() + COMPACTION_MS;
@@ -435,6 +460,34 @@ export class Commander {
     } else if (isText(flight.command) && event === 'UserPromptSubmit' && (payload.prompt ?? '').trim().startsWith(requestParts(flight.command.arg ?? '').head)) {
       this.finish(agent, flight.command, 'confermato', 'delivered');
     }
+  }
+
+  /**
+   * A hook refused a prompt of the session (daemon/main.ts). When it was a text of this queue, its UserPromptSubmit
+   * confirmed it, but it was not delivered: Claude Code put it back into the input box, and it goes again, once.
+   */
+  refused(agent: Agent, prompt: string, reason?: string): void {
+    const command = [...(agent.commands ?? [])].reverse().find((candidate) => isText(candidate) && candidate.status === 'confermato' && prompt.trim().startsWith(requestParts(candidate.arg ?? '').head));
+    if (!command) return;
+    const why = reason ? `a hook refused it (${reason})` : 'a hook refused it';
+    command.refusals = (command.refusals ?? 0) + 1;
+    if (command.refusals > MAX_REFUSALS) {
+      command.reason = `${why}, also when sent again`;
+      command.status = 'fallito';
+      command.doneAt = this.now();
+      this.options.log(`command ${commandLabel(command)} for ${agent.project}: fallito (${command.reason})`);
+      this.options.registry.touch(agent);
+      this.changed(agent, command);
+      return;
+    }
+    command.status = 'bloccato';
+    command.reason = `${why}: it goes again`;
+    command.doneAt = undefined;
+    command.typedAt = this.now();
+    this.options.log(`command ${commandLabel(command)} for ${agent.project}: ${why}, it goes again`);
+    this.options.registry.touch(agent);
+    this.changed(agent, command);
+    if (agent.state === 'idle') this.kick(agent.id, this.options.settleMs ?? 800);
   }
 
   /** Every few seconds: commands sent with no confirmation in time, and commands waiting that may go now. */
@@ -674,11 +727,22 @@ export class Commander {
       if (mode.code === 0 && mode.stdout.trim() === '1') {
         return this.note(agent, command, 'bloccato', 'the terminal is scrolled back (tmux copy mode): scroll to the end, or press q in it');
       }
+      const text = commandText(command);
+      const shows = (box: ReturnType<typeof readPromptBox>): boolean => box.found && (isText(command) ? showsRequest(box.typed, text) : sameText(box.typed, text));
       // The input box is on screen, and empty; or it shows the prompt a hook refused, which a /clear or /compact takes out.
       const box = readPromptBox(await this.capture(pane, true));
       if (!box.found) return this.note(agent, command, 'bloccato', 'a dialog or the answer of /btw is open in the terminal: close it with Esc');
-      const refused = box.typed ? this.refusedIn(agent, command, box.typed) : undefined;
-      if (box.typed && refused === undefined) return this.note(agent, command, 'bloccato', 'there is text in the prompt: it stays as it is');
+      // Typed at an earlier round, and shown only now; or put back by Claude Code after a hook refused it: Enter, with
+      // nothing typed again.
+      const already = command.typedAt !== undefined && Boolean(box.typed) && shows(box);
+      if (command.typedAt !== undefined && !already) {
+        // Refused, and not put back into the box: it is typed again.
+        if (!box.typed && command.refusals) command.typedAt = undefined;
+        else if (this.now() - command.typedAt < TYPED_WAIT_MS) return this.note(agent, command, 'bloccato', SLOW_DRAW);
+        else return this.finish(agent, command, 'fallito', NOT_SHOWN);
+      }
+      const refused = box.typed && !already ? this.refusedIn(agent, command, box.typed) : undefined;
+      if (box.typed && !already && refused === undefined) return this.note(agent, command, 'bloccato', 'there is text in the prompt: it stays as it is');
       // A state that changed while checking: the next round decides again.
       if (agent.state !== 'idle') return this.note(agent, command, 'in-coda', waitReason(agent));
       let before: SessionFile | undefined;
@@ -690,7 +754,7 @@ export class Commander {
         if (before.status !== 'idle') return this.finish(agent, command, 'annullato', before.status === 'shell' ? 'a command runs in the background' : 'it is not at rest');
       }
 
-      if (command.kind === 'clear' && this.options.notes && agent.transcriptPath && (await this.options.notes.supported())) {
+      if (!already && command.kind === 'clear' && this.options.notes && agent.transcriptPath && (await this.options.notes.supported())) {
         try {
           await this.options.notes.prepare(agent.transcriptPath);
         } catch (error) {
@@ -704,25 +768,38 @@ export class Commander {
         this.options.log(`refused prompt taken out of the prompt of ${agent.project}: it comes back after ${commandText(command)}`);
       }
 
-      const text = commandText(command);
-      if (isText(command)) {
-        const { head, body } = requestParts(text);
-        await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(head)]);
-        if (body) await this.paste(pane, `\n${body}`);
-      } else await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(text)]);
-      await this.sleep(this.options.pasteSettleMs ?? 1000);
-      const shows = (box: ReturnType<typeof readPromptBox>): boolean => box.found && (isText(command) ? showsRequest(box.typed, text) : sameText(box.typed, text));
-      let typed = readPromptBox(await this.capture(pane, true));
-      // Claude Code may still be drawing a paste of several lines (or the pane is being resized): one more look.
-      if (!shows(typed)) {
+      if (!already) {
+        if (isText(command)) {
+          const { head, body } = requestParts(text);
+          await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(head)]);
+          if (body) await this.paste(pane, `\n${body}`);
+        } else await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(text)]);
+        const typedAt = this.now();
         await this.sleep(this.options.pasteSettleMs ?? 1000);
-        typed = readPromptBox(await this.capture(pane, true));
-      }
-      const shown = shows(typed);
-      if (!shown) {
-        // What the prompt showed, for the log: what went wrong is seen only here.
-        this.options.log(`${commandLabel(command)} for ${agent.project}: the prompt shows ${typed.found ? JSON.stringify(typed.typed.slice(0, 300)) : 'nothing (prompt box not found)'}`);
-        return this.finish(agent, command, 'fallito', 'the prompt does not show the command as typed: Enter not pressed, check the terminal');
+        let typed = readPromptBox(await this.capture(pane, true));
+        // Claude Code may still be drawing a paste of several lines, the pane may be resizing, and a session idle for
+        // long draws seconds later (17-19/11/2026: 22 of 40 requests to sessions idle for over an hour): more looks,
+        // then the same pause before Enter.
+        if (!shows(typed)) {
+          const looks = Math.ceil((this.options.drawTimeoutMs ?? DRAW_TIMEOUT_MS) / DRAW_LOOK_MS);
+          for (let look = 0; look < looks && !shows(typed); look++) {
+            await this.sleep(DRAW_LOOK_MS);
+            typed = readPromptBox(await this.capture(pane, true));
+          }
+          if (shows(typed)) {
+            const idle = Math.round((typedAt - agent.lastEvent.at) / 60_000);
+            this.options.log(`${commandLabel(command)} for ${agent.project}: the prompt showed it after ${((this.now() - typedAt) / 1000).toFixed(1)} s (idle for ${idle} min)`);
+            await this.sleep(this.options.pasteSettleMs ?? 1000);
+          }
+        }
+        if (!shows(typed)) {
+          // What the prompt showed, for the log: what went wrong is seen only here.
+          this.options.log(`${commandLabel(command)} for ${agent.project}: the prompt shows ${typed.found ? JSON.stringify(typed.typed.slice(0, 300)) : 'nothing (prompt box not found)'}`);
+          if (command.kind === 'restart') return this.finish(agent, command, 'fallito', NOT_SHOWN);
+          // It may still come: the next rounds press Enter once the box shows it, and nothing is typed twice.
+          command.typedAt = typedAt;
+          return this.note(agent, command, 'bloccato', SLOW_DRAW);
+        }
       }
       const answerBefore = command.kind === 'restart' ? restartAnswer(await this.capture(pane)) : undefined;
       if (command.kind === 'restart') {
@@ -745,6 +822,7 @@ export class Commander {
       command.status = 'inviato';
       command.reason = command.kind === 'restart' ? 'restarting' : undefined;
       command.sentAt = this.now();
+      command.typedAt = undefined;
       this.inflight.set(agentId, { command, deadline: this.now() + ACK_MS[command.kind] });
       this.options.log(`command sent to ${agent.project} (${session}, ${pane}, pid ${agent.pid}): ${commandLabel(command)}`);
       this.options.registry.touch(agent);
