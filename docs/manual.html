@@ -333,10 +333,11 @@ forchetta setup</pre>
         <p>Click a box to open the terminal of its session in the work area; the boxes become a column on the left. Up to four terminals stay open:</p>
         <ul>
           <li>1: the whole area; 2: side by side; 3: the one you activated last, large on the left, the other two stacked; 4: two by two.</li>
+          <li>Drag a pane by its header onto another one, and the two change places; <kbd>Esc</kbd> leaves them where they were. With three, <span class="ui">⋯</span> › <span class="ui">to the large pane</span>, in a small one, swaps it with the large one, and its terminal takes the keyboard.</li>
           <li>The fifth click replaces the pane used longest ago. To choose every time, set <code>"panes": { "replace": "chiedi" }</code> in the <a href="#config">configuration</a>.</li>
           <li><strong>✕ closes the pane only</strong>: the session goes on in tmux and stays in the column.</li>
-          <li>The sessions of a team are one box in the column, with the name of the team, how many they are, how they are doing (<span class="ui">2 working</span>, <span class="ui">1 waits for you</span> in amber) and what they used. Click it to show its sessions under it, the lead first; again to hide them. Forchetta remembers which teams you opened.</li>
-          <li><span class="ui">‹</span>, at the top of the column, hides it and gives its room to the panes; <span class="ui">›</span> brings it back. Hidden, the column is a thin strip with one square per session: its initial in its color, amber when it waits for you, red on an error, a green dot when it finished since you last looked. Click a square to open its terminal; hover it for its name and state. The window remembers the choice.</li>
+          <li>The sessions of a team are one box in the column, with the name of the team, how many they are, how they are doing (<span class="ui">2 working</span>, <span class="ui">1 waits for you</span> in amber) and what they used. Click it to show its sessions under it, the lead first; again to hide them. Forchetta keeps which teams you opened until you quit the app (in a browser, also for the next time).</li>
+          <li><span class="ui">‹</span>, at the top of the column, hides it and gives its room to the panes; <span class="ui">›</span> brings it back. Hidden, the column is a thin strip with one square per session: its initial in its color, amber when it waits for you, red on an error, a green dot when it finished since you last looked. Click a square to open its terminal; hover it for its name and state. The choice is kept in the same way.</li>
         </ul>
         <h3>Inside a terminal</h3>
         <ul>
