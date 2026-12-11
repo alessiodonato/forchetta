@@ -392,6 +392,16 @@ forchetta setup</pre>
           <li><strong>compact</strong> goes at once.</li>
           <li><strong>clear</strong> asks first, with the tokens it will empty. With arricurdAI 0.5.0 or later, a note is written first, so the new conversation starts where the old one left off.</li>
         </ul>
+        <h3 id="move">To another folder</h3>
+        <p><span class="ui">⋯</span> › <span class="ui">to another folder…</span>, in the header of a pane, moves its session: you finished a task in one folder and go on in another one, with its CLAUDE.md, its memory and its agents. It opens the panel of a new session, with the same choices, and:</p>
+        <ul>
+          <li>the new session starts in the folder you choose, and its terminal opens in the pane of the old one;</li>
+          <li>the old one closes with <code>/exit</code> once the new one has started: Claude Code said hello and it was still there a few seconds later. If the new one does not start, or ends first, the old one stays open. <code>/exit</code> goes as any command: when the session is free (a session at work closes when its turn ends), never into a dialog nor over a draft of yours. In a worktree it keeps the worktree;</li>
+          <li>its conversation stays: <code>claude --resume</code> in its folder finds it, and its box stays in the column for a while, ended, as any other;</li>
+          <li>with work under way that <code>/exit</code> would stop, the panel says so and the session stays open, unless you untick <span class="ui">keep it open</span>: subagents at work, a command in the background, a monitor, a <code>/loop</code> or a cron job of its own. Work that starts after you chose keeps it open all the same, and its box says why. While its <code>/exit</code> waits, <span class="ui">keep it open</span> on its box takes it back;</li>
+          <li>with <span class="ui">keep it open</span> ticked, the new session starts next to it, and it goes on.</li>
+        </ul>
+        <p>Not for the sessions of a team of agents, which end with their team, nor for those outside the tmux of Forchetta.</p>
         <h3>When a command goes</h3>
         <p>Forchetta types a command as you would, and only when it is safe. Until then it waits in the queue of the session, and the box says why (<span class="ui">queued: /compact · waiting for the turn to end</span>). It goes when:</p>
         <ul>
