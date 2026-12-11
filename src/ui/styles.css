@@ -2486,6 +2486,43 @@ html[data-hidden] *::after {
   color: var(--red);
 }
 
+/* A session moved to another folder: what becomes of it (ui/NewSession.tsx). */
+.move-from {
+  flex: 1 1 400px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.move-from p {
+  margin: 0;
+  padding-top: 3px;
+  line-height: 1.45;
+}
+
+.move-from strong {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.move-from .mono {
+  font-family: var(--mono);
+  color: var(--text-3);
+}
+
+.move-from .move-note {
+  padding-top: 0;
+  color: var(--text-3);
+}
+
+.move-from .move-work {
+  padding-top: 0;
+  color: var(--accent);
+}
+
 /* ——— Names, groups and roles ——— */
 
 .head .grow {

@@ -3,6 +3,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from '../shared/fspath.ts';
 import { ensurePrivateDir, paths } from '../shared/paths.ts';
 import type { Agent, CommandKind, CommandStatus, QueuedCommand } from '../shared/agent.ts';
+import { workUnderWay } from '../shared/moves.ts';
 import type { TmuxCommand, TmuxResult } from '../shared/tmux.ts';
 import type { Registry } from './registry.ts';
 import type { SessionFile } from './claude-agents.ts';
@@ -76,6 +77,8 @@ export interface CommanderOptions {
   onRequest?: (agent: Agent, command: QueuedCommand) => void;
   /** A /restart changed status; `refused`: Claude Code said why it does not restart. */
   onRestart?: (agent: Agent, command: QueuedCommand, refused?: boolean) => void;
+  /** A /exit changed status: queued, sent, confirmed, not sent (with the reason). */
+  onExit?: (agent: Agent, command: QueuedCommand) => void;
   /** The file of a claude process: its version, whether Remote Control is connected. */
   sessionFile?: (pid: number) => Promise<SessionFile | undefined>;
   /** How often a session that restarts is looked at. */
@@ -257,20 +260,23 @@ export class Commander {
   }
 
   /**
-   * /exit, for a session of a run of an automation that is over: typed when the session is free, like any command,
-   * never into a dialog. Not a command of the page. One at a time: one already waiting or sent is that one.
+   * /exit, for a session of a run of an automation that is over, or for a session moved to another folder
+   * (daemon/moves.ts, `move`): typed when the session is free, like any command, never into a dialog. Not a command of
+   * the page. One at a time: one already waiting or sent is that one. A moved session closes only with nothing of it
+   * under way, looked at again right before (dispatch), unless `evenWithWork`.
    */
-  enqueueExit(agentId: string): EnqueueResult {
+  enqueueExit(agentId: string, move?: { to: string; evenWithWork?: boolean }): EnqueueResult {
     const agent = this.options.registry.agents.get(agentId);
     if (!agent) return { ok: false, error: 'unknown session' };
     if (agent.control.kind !== 'tmux' || agent.state === 'ended') return { ok: false, error: 'the session is read only or ended' };
     const pending = agent.commands?.find((command) => command.kind === 'exit' && (WAITING.includes(command.status) || command.status === 'inviato'));
     if (pending) return { ok: true, command: pending };
-    const command: QueuedCommand = { id: randomUUID(), kind: 'exit', status: 'in-coda', createdAt: this.now() };
+    const command: QueuedCommand = { id: randomUUID(), kind: 'exit', status: 'in-coda', createdAt: this.now(), ...(move ? { movedTo: move.to, ...(move.evenWithWork ? { evenWithWork: true } : {}) } : {}) };
     agent.commands = [...(agent.commands ?? []), command];
-    this.options.log(`/exit queued for ${agent.team?.label ?? agent.project}`);
+    this.options.log(`/exit queued for ${agent.team?.label ?? agent.project}${move ? ` (moved to ${move.to}${move.evenWithWork ? ', also with work under way' : ''})` : ''}`);
     this.prune(agent);
     this.options.registry.touch(agent);
+    this.changed(agent, command);
     this.kick(agent.id);
     return { ok: true, command };
   }
@@ -390,6 +396,7 @@ export class Commander {
   private changed(agent: Agent, command: QueuedCommand, refused = false): void {
     if (command.kind === 'request') this.options.onRequest?.(agent, command);
     if (command.kind === 'restart') this.options.onRestart?.(agent, command, refused);
+    if (command.kind === 'exit') this.options.onExit?.(agent, command);
   }
 
   /**
@@ -752,6 +759,14 @@ export class Commander {
         if (!before?.version) return this.finish(agent, command, 'annullato', 'its version is not known');
         if (before.remoteControl) return this.finish(agent, command, 'annullato', 'Remote Control is connected');
         if (before.status !== 'idle') return this.finish(agent, command, 'annullato', before.status === 'shell' ? 'a command runs in the background' : 'it is not at rest');
+      }
+      // A session moved to another folder closes only with nothing of it under way, unless you said so: its subagents,
+      // what it left going, and whether the file of its process says now that a command runs in the background. Before
+      // typing only: a /exit already typed goes on.
+      if (!already && command.kind === 'exit' && command.movedTo !== undefined && !command.evenWithWork) {
+        const file = await this.options.sessionFile?.(agent.pid);
+        const work = workUnderWay(agent, this.now(), file?.status === undefined ? undefined : file.status === 'shell');
+        if (work.length > 0) return this.finish(agent, command, 'fallito', work.join(', '));
       }
 
       if (!already && command.kind === 'clear' && this.options.notes && agent.transcriptPath && (await this.options.notes.supported())) {

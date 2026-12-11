@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { Agent } from '../shared/agent.ts';
+import { type Agent, displayName } from '../shared/agent.ts';
 import type { CustomAgent, CustomAgents } from '../shared/custom-agents.ts';
+import { canMove, closesWhen, workUnderWay } from '../shared/moves.ts';
 import { shell } from './connection.ts';
 import { useReturnFocus } from './focus.ts';
 import { CHOOSE_FOLDER, keyText, placeText } from './platform.ts';
@@ -10,6 +11,10 @@ import type { Store } from './store.ts';
 // worktree, and an agent of .claude/agents to run as. The daemon starts it in the tmux of Forchetta, through your
 // login shell (daemon/spawn.ts), and the page opens its terminal: a folder never seen before first asks there whether
 // you trust it. Model, mode, worktree and agent are options of claude for that session only.
+//
+// Opened from the ⋯ of a pane ("to another folder…", `from`), it moves that session: the new one opens in its pane, and
+// the old one closes with /exit once the new one has started (daemon/moves.ts). With work of it under way, it stays
+// open unless you untick "keep it open"; work that comes later keeps it open all the same (shared/moves.ts).
 
 declare global {
   interface Window {
@@ -18,12 +23,12 @@ declare global {
   }
 }
 
-/** The folders of the sessions known, the most recent first; not the worktrees Claude Code makes for a session. */
-export function recentFolders(agents: readonly Agent[], max = 6): string[] {
+/** The folders of the sessions known, the most recent first; not the worktrees Claude Code makes for a session, nor `but`. */
+export function recentFolders(agents: readonly Agent[], max = 6, but?: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
   for (const agent of [...agents].sort((a, b) => b.lastEvent.at - a.lastEvent.at)) {
-    if (!agent.cwd || seen.has(agent.cwd) || agent.cwd.includes('/.claude/worktrees/')) continue;
+    if (!agent.cwd || seen.has(agent.cwd) || agent.cwd === but || agent.cwd.includes('/.claude/worktrees/')) continue;
     seen.add(agent.cwd);
     out.push(agent.cwd);
     if (out.length === max) break;
@@ -75,8 +80,21 @@ function AgentOptions({ agents, label }: { agents: readonly CustomAgent[]; label
   );
 }
 
-export function NewSessionPanel({ agents, store, onClose }: { agents: readonly Agent[]; store: Store; onClose: () => void }) {
-  const recent = useMemo(() => recentFolders(agents), [agents]);
+/**
+ * What a move does with the session it moves, by what you chose: keep it open, or close it once the new one has started,
+ * also with work of it under way (`force`) when that showed and you unticked "keep it open". `keep` is undefined until
+ * you touch the box: then work under way keeps it open.
+ */
+export function moveChoice(from: Agent | undefined, keep: boolean | undefined, work: readonly string[]): { replaces?: string; force?: boolean } {
+  if (!from || !canMove(from)) return {};
+  if (keep ?? work.length > 0) return {};
+  return { replaces: from.id, ...(work.length > 0 ? { force: true } : {}) };
+}
+
+export function NewSessionPanel({ agents, store, from, onClose }: { agents: readonly Agent[]; store: Store; from?: Agent; onClose: () => void }) {
+  // A session that ended, or one Forchetta cannot close, moves no more: the panel is the one of a new session.
+  const moving = from && canMove(from) ? from : undefined;
+  const recent = useMemo(() => recentFolders(agents, 6, moving?.cwd), [agents, moving?.cwd]);
   const [folder, setFolder] = useState(recent[0] ?? '');
   const [prompt, setPrompt] = useState('');
   const [model, setModel] = useState('');
@@ -84,6 +102,7 @@ export function NewSessionPanel({ agents, store, onClose }: { agents: readonly A
   const [worktree, setWorktree] = useState(false);
   const [worktreeName, setWorktreeName] = useState('');
   const [agentName, setAgentName] = useState('');
+  const [keep, setKeep] = useState<boolean | undefined>(undefined);
   const field = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
   useReturnFocus(panel);
@@ -92,6 +111,9 @@ export function NewSessionPanel({ agents, store, onClose }: { agents: readonly A
   const custom = agentsFor(store.state.customAgents, folder);
   const agent = chosenAgent(custom, agentName);
   const description = custom?.agents.find((one) => one.name === agent)?.description;
+  const work = moving ? workUnderWay(moving, Date.now()) : [];
+  const keepIt = keep ?? work.length > 0;
+  const name = moving ? displayName(moving) : '';
 
   useEffect(() => {
     field.current?.focus();
@@ -110,11 +132,29 @@ export function NewSessionPanel({ agents, store, onClose }: { agents: readonly A
 
   const start = (): void => {
     if (busy || !folder.trim()) return;
-    store.spawn(folder, prompt, { model, mode, worktree: worktree ? worktreeName.trim() || true : undefined, ...(agent ? { agent } : {}) });
+    store.spawn(folder, prompt, { model, mode, worktree: worktree ? worktreeName.trim() || true : undefined, ...(agent ? { agent } : {}), ...moveChoice(moving, keep, work) });
   };
 
   return (
-    <section ref={panel} class="broadcast new-session" aria-label="New session" onKeyDown={(event) => event.key === 'Escape' && onClose()}>
+    <section ref={panel} class="broadcast new-session" aria-label={moving ? `${name} to another folder` : 'New session'} onKeyDown={(event) => event.key === 'Escape' && onClose()}>
+      {moving && (
+        <div class="broadcast-row top move-row">
+          <span class="broadcast-label">From</span>
+          <div class="move-from">
+            <p>
+              <strong>{name}</strong>
+              {moving.cwd && <span class="mono"> {moving.cwd}</span>}
+              {keepIt ? ': it stays open, next to the new session.' : ': it closes (/exit) once the new session has started. Its conversation stays: claude --resume in its folder finds it.'}
+            </p>
+            {!keepIt && closesWhen(moving) && <p class="move-note">{closesWhen(moving)}.</p>}
+            {work.length > 0 && <p class="move-work" role="status">Under way: {work.join(', ')}. Closing it stops {work.length === 1 ? 'it' : 'them'}.</p>}
+            <label class="spawn-option">
+              <input type="checkbox" checked={keepIt} onChange={() => setKeep(!keepIt)} />
+              keep it open
+            </label>
+          </div>
+        </div>
+      )}
       <div class="broadcast-row">
         <label class="broadcast-label" for="new-session-folder">
           Folder
@@ -212,7 +252,10 @@ export function NewSessionPanel({ agents, store, onClose }: { agents: readonly A
       </div>
       <div class="broadcast-row end">
         <span class={`broadcast-note${state?.error ? ' error' : ''}`}>
-          {state?.error ?? placeText('It starts in the tmux of Forchetta, with the environment of your shell, and opens here.', store.state.system?.platform)}
+          {state?.error ??
+            (moving
+              ? placeText(`It starts in the tmux of Forchetta, with the environment of your shell, and opens in the pane of ${name}.`, store.state.system?.platform)
+              : placeText('It starts in the tmux of Forchetta, with the environment of your shell, and opens here.', store.state.system?.platform))}
         </span>
         <button type="button" class="primary" disabled={busy || !folder.trim()} onClick={start}>
           {busy ? 'Starting…' : 'Start'}

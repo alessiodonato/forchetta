@@ -11,17 +11,22 @@ const clip = (text: string, max: number): string => (text.length <= max ? text :
 /** A notice of the guard: a file is free again, or you let a member of a team change a file outside its files. */
 const freeWhat = (command: QueuedCommand): string => (command.arg?.includes('lets you change') ? 'that it can go on' : 'that its file is free');
 
+/** The last part of a folder: where a moved session went. */
+const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
 /** "/btw why…", "/compact", "request #3", "question: why…": what the box calls a command. */
 export const label = (command: QueuedCommand): string =>
-  command.kind === 'btw'
-    ? `/btw ${clip(command.arg ?? '', 32)}`
-    : command.kind === 'request'
-      ? `request #${command.request?.n ?? '?'}`
-      : command.kind === 'ask'
-        ? `question “${clip((command.arg ?? '').split('\n')[0] ?? '', 28)}”`
-        : command.kind === 'free'
-          ? `the notice ${freeWhat(command)}`
-          : `/${command.kind}`;
+  command.kind === 'exit' && command.movedTo !== undefined
+    ? `/exit, moved to ${folderName(command.movedTo)}`
+    : command.kind === 'btw'
+      ? `/btw ${clip(command.arg ?? '', 32)}`
+      : command.kind === 'request'
+        ? `request #${command.request?.n ?? '?'}`
+        : command.kind === 'ask'
+          ? `question “${clip((command.arg ?? '').split('\n')[0] ?? '', 28)}”`
+          : command.kind === 'free'
+            ? `the notice ${freeWhat(command)}`
+            : `/${command.kind}`;
 
 /** The command to show: the one waiting or sent, else the last one done in the last two minutes. */
 export function currentCommand(agent: Agent, now: number): QueuedCommand | undefined {
@@ -32,10 +37,8 @@ export function currentCommand(agent: Agent, now: number): QueuedCommand | undef
   return done.at(-1);
 }
 
-export function CommandStatus({ agent, store, now }: { agent: Agent; store: Store; now: number }) {
-  const command = currentCommand(agent, now);
-  if (!command) return null;
-  const stop = (event: Event): void => event.stopPropagation();
+/** What the box says of a command: queued and why, sent, done, or why not. */
+export function commandLine(command: QueuedCommand): string {
   const name = label(command);
   let text: string;
   switch (command.status) {
@@ -63,15 +66,39 @@ export function CommandStatus({ agent, store, now }: { agent: Agent; store: Stor
               : command.kind === 'restart'
                 ? `✓ restarted on Claude Code ${command.reason ?? ''}`
               : command.kind === 'exit'
-                ? '✓ ended: its run is over'
+                ? command.movedTo !== undefined
+                  ? `✓ ended: moved to ${folderName(command.movedTo)}`
+                  : '✓ ended: its run is over'
                 : '✓ /clear done';
       break;
     case 'non-confermato':
       text = `${name}: ${command.reason ?? 'no confirmation'}`;
       break;
     default:
-      text = command.kind === 'restart' ? `not restarted: ${command.reason ?? ''}` : `${name} not sent: ${command.reason ?? ''}`;
+      text =
+        command.kind === 'restart'
+          ? `not restarted: ${command.reason ?? ''}`
+          : command.kind === 'exit' && command.movedTo !== undefined && command.status === 'fallito'
+            ? `stays open: ${command.reason ?? 'its /exit was not sent'}`
+            : `${name} not sent: ${command.reason ?? ''}`;
   }
+  return text;
+}
+
+/**
+ * The /exit of a session moved to another folder, while it waits or after it did not go (two minutes): the box in the
+ * column shows no commands, and the pane of the session now holds the one that took its place.
+ */
+export function movedExit(agent: Agent, now: number): QueuedCommand | undefined {
+  const command = currentCommand(agent, now);
+  return command?.kind === 'exit' && command.movedTo !== undefined && command.status !== 'confermato' && command.status !== 'annullato' ? command : undefined;
+}
+
+export function CommandStatus({ agent, store, now }: { agent: Agent; store: Store; now: number }) {
+  const command = currentCommand(agent, now);
+  if (!command) return null;
+  const stop = (event: Event): void => event.stopPropagation();
+  const text = commandLine(command);
   const waiting = command.status === 'in-coda' || command.status === 'bloccato';
   return (
     <div class="command-status" data-status={command.status} onClick={stop} title={text}>
@@ -81,9 +108,9 @@ export function CommandStatus({ agent, store, now }: { agent: Agent; store: Stor
           open
         </button>
       )}
-      {waiting && command.kind !== 'exit' && (
-        <button type="button" class="link" title="Cancel the command" onClick={() => store.cancelCommand(agent.id, command.id)}>
-          cancel
+      {waiting && (command.kind !== 'exit' || command.movedTo !== undefined) && (
+        <button type="button" class="link" title={command.kind === 'exit' ? 'Keep the session open: its /exit is not sent' : 'Cancel the command'} onClick={() => store.cancelCommand(agent.id, command.id)}>
+          {command.kind === 'exit' ? 'keep it open' : 'cancel'}
         </button>
       )}
     </div>

@@ -49,8 +49,11 @@ export interface UiState {
   subagents?: { agentId: string; key?: string; thread?: SubagentThreadView };
   /** The search in earlier sessions: the one asked last, and its answer once it came. */
   recall?: { id: number; project: string; query: string; busy: boolean; sessions?: number; matches?: RecallMatch[]; error?: string };
-  /** A panel asked from outside the page (the menu of the icon, the menu of a selection), with when: the app opens it. */
-  panelRequest?: { which: 'new' | 'prompts'; at: number };
+  /**
+   * A panel asked from outside the page (the menu of the icon, the menu of a selection, the ⋯ of a pane), with when: the
+   * app opens it. `from`: the panel of a new session opens to move this session to another folder (shared/moves.ts).
+   */
+  panelRequest?: { which: 'new' | 'prompts'; at: number; from?: string };
   /** The menu of a selection in a pane: what you selected, and where you let go of the mouse in the pane. */
   selection?: SelectionMenuState;
   /** The last question or text sent from the menu of a selection: while the daemon answers, then why it did not go. */
@@ -291,7 +294,11 @@ export class Store {
       return;
     }
     if (message.type === 'spawned') {
+      const moving = this.moving;
+      this.moving = undefined;
       if (message.ok && message.agentId) {
+        // In place of the session it moves, when that one's pane is open.
+        if (moving) this.inPlaceOf.set(message.agentId, moving);
         this.set({ spawn: { busy: false, startedId: message.agentId } });
         this.openWhenThere(message.agentId);
       } else this.set({ spawn: { busy: false, error: message.error ?? 'the session did not start' } });
@@ -674,17 +681,35 @@ export class Store {
   }
 
   private pendingOpen: string[] = [];
+  /** The session a spawn on its way moves to another folder. */
+  private moving: string | undefined;
+  /** A new session, and the session it moved: its pane takes the place of that one's. */
+  private readonly inPlaceOf = new Map<string, string>();
 
   /** Opens the panes of sessions as soon as the daemon has told about them, in this order. */
   private openWhenThere(...agentIds: string[]): void {
     for (const id of agentIds) {
-      if (this.state.agents.has(id)) this.open(id);
+      if (this.state.agents.has(id)) this.openNew(id);
       else if (!this.pendingOpen.includes(id)) this.pendingOpen.push(id);
     }
   }
 
+  /** A pane for a session that just came: where the pane of the session it moved is, when that one is open. */
+  private openNew(id: string): void {
+    const moved = this.inPlaceOf.get(id);
+    this.inPlaceOf.delete(id);
+    if (moved === undefined || !this.state.panes.open.includes(moved) || !canOpen(this.state.agents.get(id))) return this.open(id);
+    this.markSeen(id);
+    this.set({ panes: replacePane(this.state.panes, moved, id, Date.now()) });
+  }
+
   requestPanel(which: 'new' | 'prompts'): void {
     this.set({ panelRequest: { which, at: Date.now() } });
+  }
+
+  /** The panel of a new session, to move this one to another folder: it closes once the new one has started. */
+  requestMove(agentId: string): void {
+    this.set({ panelRequest: { which: 'new', at: Date.now(), from: agentId } });
   }
 
   private recallId = 0;
@@ -696,8 +721,12 @@ export class Store {
     this.send({ type: 'recall', id, project, query });
   }
 
-  /** A new session in a folder, with a first prompt if there is one. */
-  spawn(cwd: string, prompt: string, choices: { model?: string; mode?: string; worktree?: string | boolean; agent?: string } = {}): void {
+  /**
+   * A new session in a folder, with a first prompt if there is one. `replaces`: the session it moves to that folder,
+   * which closes once this one has started; `force`: also with work of it under way (daemon/moves.ts).
+   */
+  spawn(cwd: string, prompt: string, choices: { model?: string; mode?: string; worktree?: string | boolean; agent?: string; replaces?: string; force?: boolean } = {}): void {
+    this.moving = choices.replaces;
     this.set({ spawn: { busy: true } });
     this.send({ type: 'spawn', cwd, prompt, ...choices });
   }

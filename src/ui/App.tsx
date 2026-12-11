@@ -140,6 +140,8 @@ export function App({ store }: { store: Store }) {
   const [panel, setPanel] = useState<PanelName | undefined>(undefined);
   /** The panel "auto" opened on its form for a new automation (from "+ new"). */
   const [autoNew, setAutoNew] = useState(false);
+  /** The panel of a new session opened to move this session to another folder ("to another folder…", in ⋯). */
+  const [moveFrom, setMoveFrom] = useState<string | undefined>(undefined);
   /** The team the panel of the teams opens on: a run of an automation, from its panel, even once it ended. */
   const [crewFocus, setCrewFocus] = useState<string | undefined>(undefined);
   /** The teams at work: the runs of automations whose sessions ended are left out (their threads stay). */
@@ -166,6 +168,7 @@ export function App({ store }: { store: Store }) {
     store.endSpawn();
     store.endCrewSpawn();
     setAutoNew(false);
+    setMoveFrom(undefined);
     setCrewFocus(undefined);
     setPanel(panel === which ? undefined : which);
   };
@@ -173,6 +176,7 @@ export function App({ store }: { store: Store }) {
   const startNew = (kind: NewKind): void => {
     store.endSpawn();
     store.endCrewSpawn();
+    setMoveFrom(undefined);
     if (kind === 'studio') {
       setPanel(undefined);
       setLive(undefined);
@@ -365,6 +369,7 @@ export function App({ store }: { store: Store }) {
   useEffect(() => {
     if (requestedAt === undefined || !state.panelRequest) return;
     store.endSpawn();
+    setMoveFrom(state.panelRequest.from);
     setPanel(state.panelRequest.which);
   }, [requestedAt]);
   // A team started with every session: the panel closes, their terminals open. With something that did not
@@ -382,6 +387,7 @@ export function App({ store }: { store: Store }) {
   useEffect(() => {
     if (!startedId) return;
     setPanel(undefined);
+    setMoveFrom(undefined);
     store.endSpawn();
   }, [startedId]);
 
@@ -467,7 +473,9 @@ export function App({ store }: { store: Store }) {
       {state.ready && <ReopenNotice store={store} />}
       {state.ready && <RestartNotice agents={agents} store={store} />}
       {state.ready && panel === 'broadcast' && <BroadcastPanel agents={agents} store={store} onClose={() => setPanel(undefined)} />}
-      {state.ready && panel === 'new' && <NewSessionPanel agents={agents} store={store} onClose={() => toggle('new')} />}
+      {state.ready && panel === 'new' && (
+        <NewSessionPanel key={moveFrom ?? 'new'} agents={agents} store={store} from={moveFrom === undefined ? undefined : state.agents.get(moveFrom)} onClose={() => toggle('new')} />
+      )}
       {state.ready && panel === 'team' && (
         <NewTeamPanel
           agents={agents}

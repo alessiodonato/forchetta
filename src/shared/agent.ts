@@ -293,6 +293,24 @@ export interface Subagent {
   transcript?: string;
 }
 
+/**
+ * Something a session left going on its own, which ends with its process (daemon/in-background.ts): a monitor
+ * (Monitor), the next wakeup of a /loop (ScheduleWakeup), a cron job of its own (CronCreate, only for the session).
+ * Seen in its tool calls; its end is not always seen, so `until` bounds it when Claude Code gives a time.
+ */
+export interface InBackground {
+  kind: 'monitor' | 'loop' | 'cron';
+  /** The id Claude Code gives it: the task of a monitor, the job of a cron. */
+  id?: string;
+  /** What it is, cut: the description of a monitor, the reason of a wakeup, the prompt of a cron. */
+  label: string;
+  at: number;
+  /** When it is over by itself: a monitor at its timeout; a wakeup is due then. */
+  until?: number;
+  /** A cron job that fires once, then goes (recurring: false). */
+  once?: boolean;
+}
+
 /** One step of the transcript of a subagent, as its panel shows it. */
 export type SubagentStep =
   | { kind: 'prompt'; text: string; at?: number }
@@ -368,7 +386,7 @@ export const displayName = (agent: Pick<Agent, 'project' | 'team'>): string => a
 /**
  * request: of a team of agents; ask: a question about a selection, from the menu of a pane; free: the guard tells a
  * session that a file it was stopped on is free (daemon/guard.ts); exit: /exit of a run of an automation that is
- * over (daemon/automations.ts), never sent from the page.
+ * over (daemon/automations.ts), or of a session moved to another folder (daemon/moves.ts), never typed from the page.
  */
 export type CommandKind = 'btw' | 'compact' | 'clear' | 'request' | 'ask' | 'free' | 'exit' | 'restart';
 
@@ -410,6 +428,10 @@ export interface QueuedCommand {
   typedAt?: number;
   /** How many times a hook refused it after it was sent. */
   refusals?: number;
+  /** /exit of a session moved to another folder (daemon/moves.ts): the folder of the session that took its place. */
+  movedTo?: string;
+  /** That /exit goes also with work of the session under way: you said so when you moved it. */
+  evenWithWork?: boolean;
 }
 
 /** One Claude Code process. Its session id changes with /clear; the agent, and its box, stay. */
@@ -439,6 +461,8 @@ export interface Agent {
   turnStartedAt?: number;
   /** Its turn is over, but a shell it started still runs in the background (Claude Code says so). */
   backgroundShell?: boolean;
+  /** What it left going on its own, seen in its tool calls: monitors, the wakeups of /loop, its cron jobs (daemon/in-background.ts). */
+  inBackground?: InBackground[];
   /** The Claude Code its process runs, and whether Remote Control is connected: from its session file. */
   version?: string;
   remoteControl?: boolean;

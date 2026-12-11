@@ -25,6 +25,8 @@ import { Registry } from '../daemon/registry.ts';
 import { claudeArgs, folderOf, type SpawnExtras, type SpawnResult } from '../daemon/spawn.ts';
 import type { HookPayload } from '../daemon/state.ts';
 import { applySubagentHook, subagentResultOf } from '../daemon/subagents.ts';
+import { applyBackgroundHook } from '../daemon/in-background.ts';
+import { Moves, spawnInPlace } from '../daemon/moves.ts';
 import { Teams } from '../daemon/teams.ts';
 import { type ClaudeHost, FakeClaude, type PermissionHandle, type SubagentScript, type TeamTools } from './claude.ts';
 import { commit, repoRoot } from './git.ts';
@@ -86,6 +88,8 @@ export class DemoDaemon {
   readonly patches = new Patches('/forchetta/var/patches');
   readonly guard: Guard;
   readonly commander: Commander;
+  /** Sessions moved to another folder, as in the app (daemon/moves.ts). */
+  readonly moves: Moves;
   readonly permissions: Permissions;
   readonly attention: Attention;
   readonly hub: Hub;
@@ -110,6 +114,7 @@ export class DemoDaemon {
       onChange: (agent) => {
         this.hub?.agentChanged(agent);
         this.commander?.agentChanged(agent);
+        this.moves?.agentChanged(agent);
         this.permissions?.agentChanged(agent);
         this.attention?.agentChanged(agent);
         if (agent.state === 'ended' && agent.conflicts) this.updateConflicts();
@@ -140,6 +145,17 @@ export class DemoDaemon {
       settleMs: 600,
       typingQuietMs: 4000,
       onRequest: (_agent, command) => this.crews.commandChanged(command),
+      onExit: (agent, command) => {
+        if (command.movedTo !== undefined && command.status === 'fallito') this.hub.notify({ agentId: agent.id, kind: 'moved', title: `${displayName(agent)} stays open`, body: command.reason ?? '' });
+      },
+    });
+    this.moves = new Moves({
+      agent: (id) => this.registry.agents.get(id),
+      exit: (agentId, move) => this.commander.enqueueExit(agentId, move),
+      cancel: (agentId, commandId) => this.commander.cancel(agentId, commandId),
+      log: (message) => console.debug(`[demo] ${message}`),
+      // Shorter than in the app: the fake sessions start at once.
+      settleMs: 2000,
     });
     this.crews.inGit = (dir) => repoRoot(dir) !== undefined;
     this.crews.gitInfo = (dir) => ({ root: repoRoot(dir), branch: 'main' });
@@ -190,7 +206,7 @@ export class DemoDaemon {
       },
       onPermission: (message) => void this.permissions.decide(message.agentId, message.ticket, message.behavior, message.always),
       onLetThrough: (agentId, path) => void this.guard.letThrough(agentId, path),
-      onSpawn: (input) => this.spawn(input),
+      onSpawn: (input) => spawnInPlace(input, (id) => this.registry.agents.get(id), (start) => this.spawn(start), this.moves),
       onTeam: (agentId, team) => {
         const agent = this.registry.agents.get(agentId);
         if (!agent) return;
@@ -442,6 +458,7 @@ export class DemoDaemon {
       this.registry.touch(agent);
     }
     if (applySubagentHook(agent, payload, Date.now(), () => undefined)) this.registry.touch(agent);
+    if (applyBackgroundHook(agent, payload, Date.now())) this.registry.touch(agent);
     const file = writtenFile(payload, agent.cwd);
     if (file) {
       this.guard.wrote(agent, file);

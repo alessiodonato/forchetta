@@ -70,6 +70,8 @@ import { addArtifact, mergeArtifacts } from '../shared/artifacts.ts';
 import { artifactsInTranscript } from './transcript-artifacts.ts';
 import { promptEndingIn, transcriptTail } from './prompt-ending.ts';
 import { anySubagentActive, applySubagentHook, checkSubagents, readSubagentThread } from './subagents.ts';
+import { applyBackgroundHook } from './in-background.ts';
+import { Moves, spawnInPlace } from './moves.ts';
 import { sameTokens, subagentKey, sumTokens } from '../shared/present.ts';
 import { PANE_MODES_FORMAT, paneModes, scrolledBack } from './scrollback.ts';
 import { type Agent, markEnded, startsTurn } from './state.ts';
@@ -211,6 +213,8 @@ function main(): void {
   let poller: ArricurdaiPoller | undefined;
   let summarizer: Summarizer | undefined;
   let commander: Commander | undefined;
+  /** Sessions moved to another folder: the old one closes once the new one has started (daemon/moves.ts). */
+  let moves: Moves | undefined;
   /** The teams that start by themselves: made once the queue of the commands and the limits are there. */
   let automations: Automations | undefined;
   let permissions: Permissions | undefined;
@@ -353,6 +357,7 @@ function main(): void {
       hub?.agentChanged(agent);
       summarizer?.changed(agent);
       commander?.agentChanged(agent);
+      moves?.agentChanged(agent);
       permissions?.agentChanged(agent);
       attention.agentChanged(agent);
       scheduled?.agentChanged(agent);
@@ -764,7 +769,8 @@ function main(): void {
     onLetThrough: (agentId, path) => {
       if (guard?.letThrough(agentId, path)) log(`guard: ${registry.agents.get(agentId)?.project ?? agentId} let through on ${path}`);
     },
-    onSpawn: (input) => spawnSession({ tmux, registry, claude, log, teamMcp }, input),
+    // In place of a session moved to another folder, when the page says so: it closes once this one has started.
+    onSpawn: (input) => spawnInPlace(input, (id) => registry.agents.get(id), (start) => spawnSession({ tmux, registry, claude, log, teamMcp }, start), moves),
     onListCustomAgents: (folder) => listCustomAgents(folder),
     crews: () => crews.summaries(),
     automations: () => automations?.views() ?? [],
@@ -1001,7 +1007,19 @@ function main(): void {
     notes,
     onRequest: (_agent, command) => crews.commandChanged(command),
     onRestart: (agent, command, refused) => restarter.commandChanged(agent, command, refused),
+    // A session moved to another folder that did not close: its box says why, and so does a notice.
+    onExit: (agent, command) => {
+      if (command.movedTo === undefined) return;
+      if (command.status === 'fallito') hub?.notify({ agentId: agent.id, kind: 'moved', title: `${displayName(agent)} stays open`, body: command.reason ?? 'its /exit was not sent' });
+      else if (command.status === 'non-confermato') hub?.notify({ agentId: agent.id, kind: 'moved', title: `${displayName(agent)}: /exit not confirmed`, body: command.reason ?? 'see its terminal' });
+    },
     sessionFile: (pid) => readSessionFile(pid),
+  });
+  moves = new Moves({
+    agent: (id) => registry.agents.get(id),
+    exit: (agentId, move) => commander?.enqueueExit(agentId, move) ?? { ok: false, error: 'the queue of commands is not ready' },
+    cancel: (agentId, commandId) => commander?.cancel(agentId, commandId) ?? false,
+    log,
   });
   const queue = commander;
   crews.enqueue = (agentId, text, link) => queue.enqueueRequest(agentId, text, link);
@@ -1158,6 +1176,7 @@ function main(): void {
         scheduled?.prompt(agent, payload.prompt ?? '');
       }
       if (applySubagentHook(agent, payload, Date.now())) registry.touch(agent);
+      if (applyBackgroundHook(agent, payload, Date.now())) registry.touch(agent);
       const loopBefore = agent.loop?.since;
       if (loops.hook(agent, payload, Date.now())) {
         if (agent.loop && agent.loop.since !== loopBefore) {
@@ -1272,6 +1291,7 @@ function main(): void {
     poller?.stop();
     summarizer?.stop();
     commander?.stop();
+    moves?.stop();
     permissions?.stop();
     attention.stop();
     guardStats.flush();

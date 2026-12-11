@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { type Agent, displayName, STATE_LABEL } from '../shared/agent.ts';
+import { canMove } from '../shared/moves.ts';
 import { activity } from '../shared/present.ts';
 import { type Ask, CommandAsk, CommandButtons, CommandStatus } from './Commands.tsx';
 import { GuardLines } from './Guard.tsx';
@@ -137,6 +138,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
           onAsk={setAsk}
           onAttach={canAttach ? choose : undefined}
           onLarge={onToLarge ? () => onToLarge(agent.id) : undefined}
+          onMove={!ended && canMove(agent) ? () => store.requestMove(agent.id) : undefined}
         />
         <button class="pane-close" type="button" title="Close the pane: the session goes on" aria-label="Close the pane" onClick={() => onClose(agent.id)}>
           ✕

@@ -104,6 +104,8 @@ export function markEnded(agent: Agent, reason: string, now: number): void {
   agent.waiting = undefined;
   agent.action = undefined;
   agent.pendingSwitchAt = undefined;
+  // Its monitors, wakeups and cron jobs ended with its process (daemon/in-background.ts).
+  agent.inBackground = undefined;
   // Its subagents ran inside its process.
   for (const subagent of agent.subagents ?? []) {
     if (subagent.state !== 'running' && subagent.state !== 'waiting') continue;

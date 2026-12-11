@@ -67,6 +67,18 @@ describe('what has no room in it', () => {
     // Room for everything and no large place to go to: nothing, and no ⋯.
     expect(names(agent, store, false, false, () => {}, undefined, undefined, false)).toEqual([]);
   });
+  it('the way to another folder after the large pane, also when everything else has room; never for an ended session', () => {
+    const store = storeWith([{ id: 'shell', label: 'zsh' }]);
+    let moved = 0;
+    const move = () => moved++;
+    expect(names(agent, store, false, false, () => {}, undefined, undefined, false, move)).toEqual(['to another folder…']);
+    expect(names(agent, store, false, false, () => {}, undefined, () => {}, false, move)).toEqual(['to the large pane', 'to another folder…']);
+    const folded = menuItems(agent, store, false, false, () => {}, undefined, undefined, true, move);
+    expect(folded.map((item) => item.name)).toEqual(['to another folder…', 'shell', 'btw…', 'compact', 'clear']);
+    folded[0]!.run();
+    expect(moved).toBe(1);
+    expect(names(agent, store, false, true, () => {}, undefined, undefined, true, move)).toEqual(['shell']);
+  });
   it('an ended session takes no commands', () => {
     expect(names(agent, storeWith([{ id: 'shell', label: 'zsh' }]), true, true, () => {})).toEqual(['1 subagent', '162 files', 'One', 'shell']);
   });

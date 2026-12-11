@@ -4,6 +4,7 @@ import { type Agent, displayName, SESSION_COLOR_HEX, STATE_LABEL, type UsageLimi
 import type { CrewSummary } from '../shared/crew.ts';
 import { conflictsTitle, cornerTime, crewUsage, errorLine, SHELL_TITLE, shortTokens, stalledFor, stallText, tokensTotal, usdText, waitingText } from '../shared/present.ts';
 import { useMotionAnchor } from './anchor.ts';
+import { commandLine, movedExit } from './Commands.tsx';
 import { heldBackText } from './Guard.tsx';
 import { PermissionButtons } from './Permission.tsx';
 import { runningSubagentsTag } from './Subagents.tsx';
@@ -40,6 +41,8 @@ function CompactBoxView({ agent, now, open, onOpen, store, unseen, limits }: Pro
   const since = useMotionAnchor(ref, agent.state);
   const openable = canOpen(agent);
   const subagents = runningSubagentsTag(agent);
+  // Moved to another folder: it closes soon, or it stayed open, and why (its pane now holds the new session).
+  const exit = movedExit(agent, now);
   const title = openable ? undefined : agent.state === 'ended' ? 'Session ended' : placeText('Outside the tmux of Forchetta: read only. Start it with "forchetta run claude" to open it here.', store.state.system?.platform);
   return (
     // A div with the role of a button: a <button> does not lay out its content as a flex column in WebKit.
@@ -102,6 +105,11 @@ function CompactBoxView({ agent, now, open, onOpen, store, unseen, limits }: Pro
         {agent.state === 'idle' && agent.backgroundShell && (
           <span class="tag" title={SHELL_TITLE}>
             shell
+          </span>
+        )}
+        {exit && (
+          <span class={`tag${exit.status === 'fallito' || exit.status === 'non-confermato' ? ' conflict-tag' : ''}`} title={commandLine(exit)}>
+            {exit.status === 'fallito' ? 'stays open' : exit.status === 'non-confermato' ? 'not closed?' : 'closing'}
           </span>
         )}
         {agent.heldBack && (

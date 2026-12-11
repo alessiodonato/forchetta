@@ -732,6 +732,85 @@ describe('/exit of a run of an automation that is over', () => {
   });
 });
 
+describe('/exit of a session moved to another folder', () => {
+  let file: SessionFile | undefined;
+  const exits: Array<{ status: string; reason?: string }> = [];
+
+  function setupMoved(): void {
+    setup();
+    commander.stop();
+    file = { status: 'idle', version: '2.1.340', remoteControl: false };
+    exits.length = 0;
+    commander = new Commander({
+      registry,
+      tmux,
+      log: (line) => logs.push(line),
+      sleep: async () => {},
+      settleMs: 0,
+      tickMs: 60_000,
+      typingQuietMs: 10_000,
+      sessionFile: async () => file,
+      onExit: (_agent, command) => exits.push({ status: command.status, ...(command.reason ? { reason: command.reason } : {}) }),
+    });
+  }
+
+  it('goes when nothing of the session is under way, and says where it went', async () => {
+    setupMoved();
+    expect(commander.enqueueExit(A, { to: '/p/shop' }).ok).toBe(true);
+    await settle();
+    expect(tmux.typed).toEqual([{ pane: '%1', text: '/exit' }]);
+    expect(status(A)).toBe('inviato');
+    hook(A, { hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' });
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ kind: 'exit', movedTo: '/p/shop', status: 'confermato' });
+    expect(exits.map((one) => one.status)).toEqual(['in-coda', 'inviato', 'confermato']);
+  });
+
+  it('stays open, with nothing typed, when the file of its process says a command runs in the background now', async () => {
+    setupMoved();
+    file = { status: 'shell', remoteControl: false };
+    commander.enqueueExit(A, { to: '/p/shop' });
+    await settle();
+    expect(tmux.typed).toEqual([]);
+    expect(registry.agents.get(A)!.commands!.at(-1)).toMatchObject({ status: 'fallito', reason: 'a command running in the background' });
+    expect(exits.at(-1)).toEqual({ status: 'fallito', reason: 'a command running in the background' });
+  });
+
+  it('stays open with a subagent at work, or a monitor of its own', async () => {
+    setupMoved();
+    registry.agents.get(A)!.subagents = [{ type: 'Explore', state: 'running', startedAt: 1 }];
+    registry.agents.get(B)!.inBackground = [{ kind: 'monitor', id: 't1', label: 'log', at: Date.now(), until: Date.now() + 60_000 }];
+    commander.enqueueExit(A, { to: '/p/shop' });
+    commander.enqueueExit(B, { to: '/p/shop' });
+    await settle();
+    expect(tmux.typed).toEqual([]);
+    expect(registry.agents.get(A)!.commands!.at(-1)!.reason).toBe('a subagent at work');
+    expect(registry.agents.get(B)!.commands!.at(-1)!.reason).toBe('a monitor');
+  });
+
+  it('goes all the same when you said so; the /exit of an automation never looks', async () => {
+    setupMoved();
+    file = { status: 'shell', remoteControl: false };
+    commander.enqueueExit(A, { to: '/p/shop', evenWithWork: true });
+    commander.enqueueExit(B);
+    await settle();
+    expect(tmux.typed).toHaveLength(2);
+    expect(tmux.typed).toEqual(expect.arrayContaining([{ pane: '%1', text: '/exit' }, { pane: '%2', text: '/exit' }]));
+  });
+
+  it('waits for a session at work, and is taken back while it waits', async () => {
+    setupMoved();
+    registry.agents.get(A)!.state = 'working';
+    const queued = commander.enqueueExit(A, { to: '/p/shop' });
+    await settle();
+    expect(status(A)).toBe('in-coda');
+    expect(queued.ok && commander.cancel(A, queued.command.id)).toBe(true);
+    registry.agents.get(A)!.state = 'idle';
+    commander.agentChanged(registry.agents.get(A)!);
+    await settle();
+    expect(tmux.typed).toEqual([]);
+  });
+});
+
 describe('/restart, on the Claude Code installed', () => {
   const NEWER = '  ❯ /restart     Restart on 2.1.331 and keep this session\n    /deep-research     Deep research';
   const answered = (answer: string): string => ['⏺ fatto', '❯ /restart', `  ⎿  ${answer}`, '', RULE, '❯ ', RULE, '  footer'].join('\n');

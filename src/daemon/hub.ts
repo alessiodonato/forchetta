@@ -113,7 +113,7 @@ export type ServerMessage =
   /** The transcript of a subagent, for the window that asked: its steps, or why there are none. */
   | { type: 'subagent'; now: number; agentId: string; key: string; steps: SubagentStep[]; model?: string; skipped?: number; note?: string }
   /** A session waits for you, seems stuck or ended with an error: the app shows a notification of macOS. */
-  | { type: 'notify'; now: number; agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto'; title: string; body: string };
+  | { type: 'notify'; now: number; agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto' | 'moved'; title: string; body: string };
 
 /** What the page needs to know of the configuration. */
 export interface UiSettings {
@@ -145,7 +145,8 @@ export type ClientMessage =
   | { type: 'files'; agentId: string }
   /** The transcript of a subagent of a session, by its key (shared/present.ts, subagentKey). */
   | { type: 'subagent'; agentId: string; key: string }
-  | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean; agent?: string }
+  /** replaces: the session moved to another folder, which closes once this one has started (daemon/moves.ts); force: also with work of it under way. */
+  | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean; agent?: string; replaces?: string; force?: boolean }
   | { type: 'team'; agentId: string; team: unknown }
   /** A new team of agents, as the panel writes it (shared/crew.ts checks it). */
   | { type: 'createCrew'; spec: unknown }
@@ -235,7 +236,7 @@ export interface HubOptions {
   /** Name, group and role of a session, from its box. */
   onTeam?: (agentId: string, team: unknown) => void;
   /** A new session from the app: a folder and a first prompt. */
-  onSpawn?: (input: { cwd: string; prompt?: string; model?: unknown; mode?: unknown; worktree?: unknown; agent?: unknown }) => Promise<{ ok: true; agentId: string } | { ok: false; error: string }>;
+  onSpawn?: (input: { cwd: string; prompt?: string; model?: unknown; mode?: unknown; worktree?: unknown; agent?: unknown; replaces?: string; force?: boolean }) => Promise<{ ok: true; agentId: string } | { ok: false; error: string }>;
   /** A new team of agents: its sessions start, then it is kept. */
   onCreateCrew?: (spec: unknown) => Promise<{ ok: boolean; crewId?: string; agentIds?: string[]; error?: string }>;
   /** The teams of agents, for the page. */
@@ -430,6 +431,7 @@ export class Hub {
             mode: message.mode,
             worktree: message.worktree,
             agent: message.agent,
+            ...(typeof message.replaces === 'string' ? { replaces: message.replaces, force: message.force === true } : {}),
           }).then(
             (result) => this.send(ws, { type: 'spawned', now: Date.now(), ...result }),
             (error: unknown) => this.send(ws, { type: 'spawned', now: Date.now(), ok: false, error: String(error) }),
@@ -788,7 +790,7 @@ export class Hub {
     this.broadcast({ type: 'claudeUpdate', now: Date.now(), update });
   }
 
-  notify(notice: { agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto'; title: string; body: string }): void {
+  notify(notice: { agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto' | 'moved'; title: string; body: string }): void {
     this.broadcast({ type: 'notify', now: Date.now(), ...notice });
   }
 
