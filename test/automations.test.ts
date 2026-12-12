@@ -1207,6 +1207,62 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(w.runOf(id)).toMatchObject({ label: 'APP-1' });
   });
 
+  it('changed, and by someone not let in: held for both, and approved for both', async () => {
+    const gh = fakeGh();
+    const w = world({ gh });
+    const input = everyPr({ trigger: { kind: 'github', what: 'prs', label: 'review' }, authors: 'anyone' });
+    const id = await saved(w, input);
+    await settle();
+    const auto = w.automations.get(id)!;
+    const pull = (sha: string) => restJson({ user: { login: 'eve' }, author_association: 'NONE', head: { sha, ref: 'feat/checkout' }, labels: [{ name: 'review' }] });
+    gh.items.set('repos/acme/shop/pulls/4', pull('a'.repeat(40)));
+    gh.list = [{ number: 4, title: 'New checkout', url: 'https://github.com/acme/shop/pull/4', headRefName: 'feat/checkout' }];
+    busy(w);
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await settle();
+    expect(auto.items[0]!.status).toBe('waiting');
+    // Back to the people of the repository, then a push before its turn: held for both, and the panel says both.
+    await w.automations.save({ ...input, authors: '' }, id);
+    gh.items.set('repos/acme/shop/pulls/4', pull('b'.repeat(40)));
+    w.setLimits(undefined);
+    await w.automations.tick();
+    const item = auto.items[0]!;
+    expect(item.status).toBe('held');
+    expect(item.note).toMatch(/^new commits on GitHub since Forchetta read it at \d\d:\d\d, and opened by @eve, whom GitHub does not show you as an owner, member or collaborator$/);
+    expect(item.association).toBeUndefined();
+    expect(w.notices.at(-1)!.body).toContain('@eve');
+    // More people let in does not send it back: the change waits for you. Approved, it starts.
+    await w.automations.save(input, id);
+    expect(item.status).toBe('held');
+    w.automations.act(id, 'approve', { itemId: item.id });
+    await w.automations.tick();
+    expect(w.runOf(id)).toBe(item);
+  });
+
+  it('resume, on every new pull request: a pause that comes while gh looks stays', async () => {
+    const gh = fakeGh();
+    gh.list = [{ number: 4, title: 'New checkout', url: 'https://github.com/acme/shop/pull/4', headRefName: 'feat/checkout', createdAt: '2099-01-01T00:00:00Z' }];
+    gh.items.set('repos/acme/shop/pulls/4', restJson());
+    const w = world({ gh });
+    const id = await saved(w, everyPr());
+    await settle();
+    await w.automations.tick();
+    const lead = w.crewOf(id).agents.lead!;
+    // Paused by you, the run goes on; then Resume, while gh is slow to say the repository is private.
+    w.automations.act(id, 'pause');
+    const view = held();
+    gh.hold.view = view.promise;
+    const resuming = w.automations.act(id, 'resume');
+    await settle();
+    // Meanwhile the run passes its budget: the automation pauses for that, and that pause stays.
+    w.cost.set(lead, 9);
+    await w.automations.tick();
+    view.release();
+    expect(await resuming).toEqual({ ok: false, error: expect.stringMatching(/^it was paused again while gh looked \("#4 New checkout" failed: it passed its budget/) });
+    expect(w.automations.get(id)!.paused?.by).toBe('forchetta');
+  });
+
   it('saving waits for gh: what changed meanwhile counts', async () => {
     const gh = fakeGh();
     const view = held();

@@ -392,6 +392,7 @@ export class Automations {
   private async resumeEveryPr(auto: Automation, trigger: Extract<Automation['trigger'], { kind: 'github' }>): Promise<Result> {
     if (!this.deps.isFolder(auto.cwd)) return { ok: false, error: `the folder ${auto.cwd} does not exist` };
     const before = startKey(auto);
+    const was = auto.paused;
     let read: RepoRead;
     try {
       read = await this.deps.githubRepo!(auto.cwd, trigger.repo);
@@ -401,6 +402,8 @@ export class Automations {
     if (!this.automations.includes(auto)) return { ok: false, error: 'this automation is gone' };
     if (startKey(auto) !== before) return { ok: false, error: 'it changed while gh looked: resume it again' };
     if (!auto.paused) return { ok: true };
+    // Paused again meanwhile (a run that failed, or stopped): that pause stays, for you to look at.
+    if (auto.paused !== was) return { ok: false, error: `it was paused again while gh looked (${auto.paused.reason}): resume it again` };
     const refused = publicPrsError(auto.trigger, read, 'resume');
     if (refused) return { ok: false, error: refused };
     delete auto.paused;
@@ -704,7 +707,9 @@ export class Automations {
         : (read.head ?? '') !== (was.head ?? '')
           ? `new commits on GitHub since Forchetta read it at ${timeOf(was.at)}`
           : undefined;
-    const reason = changed ?? (item.approvedAt === undefined && !authorAllowed(read.association, auto.authors) ? authorReason(read.login, auto.authors) : undefined);
+    // Both, when both: Approve then lets in the change and the author together, and the panel says so.
+    const author = item.approvedAt === undefined && !authorAllowed(read.association, auto.authors) ? authorReason(read.login, auto.authors) : undefined;
+    const reason = changed && author ? `${changed}, and ${author}` : (changed ?? author);
     if (!reason) return read;
     item.status = 'held';
     item.note = reason;
