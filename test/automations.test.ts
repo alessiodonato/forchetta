@@ -170,7 +170,7 @@ function world(options: { templates?: CrewTemplate[]; file?: string; github?: Au
   const agents = new Map<string, Agent>();
   const cost = new Map<string, number>();
   const exits: string[] = [];
-  const notices: { title: string; body: string }[] = [];
+  const notices: { agentId: string; title: string; body: string }[] = [];
   const sent: { agentId: string; text: string }[] = [];
   const cancelled: string[] = [];
   let limits: UsageLimits | undefined;
@@ -312,7 +312,7 @@ describe('the runs of an automation', () => {
     expect(auto.items[0]).toMatchObject({ status: 'failed', note: 'it passed its budget: ≈ $5.50 of $5.00', closing: 'kept' });
     expect(w.exits).toEqual([]);
     expect(auto.paused).toMatchObject({ by: 'forchetta', reason: '"APP-1" failed: it passed its budget: ≈ $5.50 of $5.00' });
-    expect(w.notices.at(-1)).toMatchObject({ title: 'fixes is paused' });
+    expect(w.notices.at(-1)).toMatchObject({ agentId: crew.agents.lead, title: 'fixes is paused' });
     // Its team takes nothing more, from you or from its sessions.
     expect(w.crews.request(crew.id, ['lead'], 'one more thing')).toMatchObject({ ok: false, error: expect.stringContaining('the team was stopped') });
     // You end them from the panel when you are done looking.
@@ -441,6 +441,8 @@ describe('the runs of an automation', () => {
     await w.automations.tick();
     expect(w.automations.get(id)!.items[0]).toMatchObject({ status: 'failed', note: 'no template is called "bugfix"' });
     expect(w.automations.get(id)!.paused?.by).toBe('forchetta');
+    // No team to name: the notice is of the automation (with no id, the page in the browser would not show it).
+    expect(w.notices.at(-1)).toMatchObject({ agentId: id, title: 'fixes is paused' });
 
     const v = world();
     v.setTrusted(false);

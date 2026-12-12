@@ -118,6 +118,14 @@ describe('outside the window, in a browser', () => {
     expect(seen.shown.map((one) => one.closed)).toEqual([true, false]);
   });
 
+  it('shows the notices of the automations by their id, each its own; one with no id would not show', () => {
+    const { post, seen } = shell();
+    post({ type: 'notify', id: '', kind: 'auto', title: 'reviews is paused', body: 'acme/site is public' });
+    post({ type: 'notify', id: '0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10', kind: 'auto', title: 'reviews is paused', body: 'acme/site is public' });
+    post({ type: 'notify', id: '5d0c8a3e-1b7f-4e2a-8c6d-9a4b3f2e1d00', kind: 'auto', title: 'issues: 2 wait for your approval', body: '' });
+    expect(seen.shown.map((one) => one.tag)).toEqual(['0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10:auto', '5d0c8a3e-1b7f-4e2a-8c6d-9a4b3f2e1d00:auto']);
+  });
+
   it('shows none with the page in front, or not allowed', () => {
     const front = shell({ inFront: () => true });
     front.post({ type: 'notify', id: 'a', kind: 'waiting', title: 't', body: '' });
