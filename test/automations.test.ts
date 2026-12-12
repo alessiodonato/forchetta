@@ -138,9 +138,9 @@ describe('an automation, as the panel sends it', () => {
     // Who else: for GitHub only, in a word; shown with the way to start.
     expect(cleanAutomation(queueInput({ ...github, authors: 'contributors' }), TEMPLATES)).toMatchObject({ spec: { authors: 'contributors' } });
     const plain = cleanAutomation(queueInput({ ...github, authors: '' }), TEMPLATES);
-    expect('spec' in plain && 'authors' in plain.spec).toBe(false);
+    expect('spec' in plain && !('authors' in plain.spec)).toBe(true);
     const queue = cleanAutomation(queueInput({ authors: 'anyone' }), TEMPLATES);
-    expect('spec' in queue && 'authors' in queue.spec).toBe(false);
+    expect('spec' in queue && !('authors' in queue.spec)).toBe(true);
     expect(cleanAutomation(queueInput({ ...github, authors: 'everyone' }), TEMPLATES)).toEqual({ error: 'who starts a run by themselves: "contributors", "anyone", or nothing for the people of the repository' });
     expect(triggerText({ kind: 'github', what: 'issues', label: 'bug', repo: 'acme/shop' }, 'contributors')).toBe('open issues of acme/shop labelled "bug", also from past contributors');
     expect(triggerText(prs, 'anyone')).toBe('new pull requests, from anyone');
@@ -911,6 +911,13 @@ describe('GitHub: what starts a run by itself, and who', () => {
     // The people of the repository only, again: those not started yet are checked again before they start.
     await w.automations.save(issuesInput, id);
     expect(auto.authors).toBeUndefined();
+    w.automations.act(id, 'stop');
+    w.automations.act(id, 'resume');
+    await w.automations.tick();
+    expect(auto.items.slice(1).map((item) => [item.status, item.note])).toEqual([
+      ['held', bob],
+      ['held', 'opened by @eve, whom GitHub does not show you as an owner, member or collaborator'],
+    ]);
   });
 
   it('read on its own first: closed, without the label, gone or a pull request now stay out; a read that fails is said', async () => {
@@ -1031,6 +1038,12 @@ describe('GitHub: what starts a run by itself, and who', () => {
       await settle();
       expect(w.automations.get(id)!.items).toEqual([]);
       expect(w.automations.get(id)!.seen).toBeUndefined();
+      // The next look reads it again: with the new label, or once resumed.
+      if (change === 'label') gh.items.set('repos/acme/shop/issues/7', restIssue(7, { labels: [{ name: 'later' }] }));
+      else w.automations.act(id, 'resume');
+      await w.automations.tick();
+      await settle();
+      expect(w.automations.get(id)!.items.map((item) => item.label)).toEqual(['#7 Issue 7']);
     }
   });
 
@@ -1466,6 +1479,11 @@ describe('GitHub with gh', () => {
     expect(notLogged).toEqual({ ok: false, error: 'gh is not logged in: run gh auth login in a terminal' });
     const noRemote = await githubItems(async () => ({ code: 1, stdout: '', stderr: 'none of the git remotes configured for this repository point to a known GitHub host' }), '/x', { kind: 'github', what: 'issues', label: 'a' });
     expect(noRemote).toEqual({ ok: false, error: 'the folder has no GitHub remote: write the repository as owner/name' });
+    // The list itself fails (a repository written, with a label: no view first): what gh says.
+    const listCalls: string[][] = [];
+    const listFails = await githubItems(async (args) => (listCalls.push(args), { code: 1, stdout: '', stderr: 'gh: Server Error (HTTP 502)' }), '/x', { kind: 'github', what: 'issues', label: 'bug', repo: 'acme/shop' });
+    expect(listFails).toEqual({ ok: false, error: 'gh: Server Error (HTTP 502)' });
+    expect(listCalls.map((args) => args.slice(0, 2))).toEqual([['issue', 'list']]);
     expect(parseItems('not json')).toEqual([]);
   });
 

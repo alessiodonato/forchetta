@@ -60,6 +60,14 @@ beforeAll(async () => {
       savedPrompts = prompts;
       return { ok: true };
     },
+    // As the daemon does on every new pull request: gh reads the repository first.
+    onSaveAutomation: async (_automation, id) => {
+      await sleep(10);
+      return { ok: true, id: id ?? 'a1' };
+    },
+    onAutoAction: () => {
+      throw new Error('gh broke');
+    },
   });
   registry = new Registry({ onChange: (agent) => hub.agentChanged(agent), onRemove: (ids) => hub.agentsRemoved(ids) });
   server = createDaemonServer({ registry, token: TOKEN, uiDir, hub, port: () => port, log: () => {}, info: () => ({}), onShutdown: () => {} });
@@ -103,6 +111,17 @@ describe('websocket', () => {
     await expect(connect(TOKEN, 'https://evil.example')).rejects.toThrow(/403/);
     // localhost is an origin of its own only in WSL.
     await expect(connect(TOKEN, `http://localhost:${port}`)).rejects.toThrow(/403/);
+  });
+
+  it('answers a save of an automation, and an action on one, when they are done; also when they fail', async () => {
+    const { socket, messages } = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    socket.send(JSON.stringify({ type: 'saveAutomation', automation: {} }));
+    socket.send(JSON.stringify({ type: 'autoAction', id: 'a1', action: 'resume' }));
+    await sleep(80);
+    const edited = messages.filter((message) => message.type === 'autoEdited');
+    expect(edited).toContainEqual({ type: 'autoEdited', now: expect.any(Number), action: 'save', ok: true, id: 'a1' });
+    expect(edited).toContainEqual({ type: 'autoEdited', now: expect.any(Number), action: 'resume', id: 'a1', ok: false, error: 'Error: gh broke' });
+    socket.close();
   });
 
   it('sends every agent, then the changes of a tick together, then what went away', async () => {
