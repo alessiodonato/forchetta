@@ -775,7 +775,8 @@ export class Automations {
     const sent = this.deps.crews.request(created.crewId, [lead], goal);
     if (!sent.ok) return this.finish(auto, item, 'failed', `the goal did not reach ${lead}: ${sent.error}`, this.now());
     this.changed();
-    if (item.source !== 'you') this.deps.notify({ agentId: crew.agents[lead] ?? auto.id, title: `${auto.name}: ${item.label}`, body: `A run started by itself (${item.source === 'github' ? 'GitHub' : 'the schedule'}): ${crew.name}.` });
+    // Crews keeps the session of the lead under "lead", whatever its name.
+    if (item.source !== 'you') this.deps.notify({ agentId: crew.agents.lead ?? auto.id, title: `${auto.name}: ${item.label}`, body: `A run started by itself (${item.source === 'github' ? 'GitHub' : 'the schedule'}): ${crew.name}.` });
   }
 
   /** A run at work: delivered, over its budget, over its time, or with its sessions ended. */
@@ -836,7 +837,7 @@ export class Automations {
     this.deps.log(`automation "${auto.name}": "${item.label}" ${status}${note ? ` (${note})` : ''}${item.usd ? `, ≈ ${usdText(item.usd)}` : ''}`, status === 'failed' ? 'warn' : 'info');
     if (status === 'failed') {
       auto.paused = { at: now, by: 'forchetta', reason: `"${item.label}" failed: ${note ?? 'see its team'}` };
-      this.deps.notify({ agentId: (crew?.lead.kind === 'claude' ? crew.agents[crew.lead.name] : undefined) ?? auto.id, title: `${auto.name} is paused`, body: `"${item.label}" failed: ${note ?? 'see its team'}. Nothing more starts until you resume it.` });
+      this.deps.notify({ agentId: crew?.agents.lead ?? auto.id, title: `${auto.name} is paused`, body: `"${item.label}" failed: ${note ?? 'see its team'}. Nothing more starts until you resume it.` });
     }
     this.trim(auto);
     this.changed();

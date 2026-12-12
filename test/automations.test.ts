@@ -410,6 +410,22 @@ describe('the runs of an automation', () => {
     expect(w.runOf(id)!.label).toBe('APP-2');
   });
 
+  it('its notices name the session of its lead, whatever the lead is called', async () => {
+    const managed: CrewTemplate = { name: 'managed', lead: { kind: 'claude', name: 'manager', role: 'Leads {ticket}.' }, talk: 'twoway', members: [{ name: 'dev', role: 'Writes it.' }] };
+    const w = world({ templates: [managed] });
+    w.clock.now = new Date(2026, 10, 21, 10, 0).getTime();
+    const id = await saved(w, queueInput({ name: 'nightly', template: 'managed', trigger: { kind: 'schedule', days: [1], time: '09:00' }, goal: 'Update {date}', values: { ticket: '{date}' } }));
+    w.clock.now = new Date(2026, 10, 23, 9, 0, 30).getTime();
+    await w.automations.tick();
+    const lead = w.crewOf(id).agents.lead;
+    expect(lead).toBeDefined();
+    expect(w.notices.at(-1)).toMatchObject({ agentId: lead, title: 'nightly: Mon 2026-11-23 09:00' });
+    // Over its budget: the notice of the pause opens the lead too.
+    w.cost.set(lead!, 9);
+    await w.automations.tick();
+    expect(w.notices.at(-1)).toMatchObject({ agentId: lead, title: 'nightly is paused' });
+  });
+
   it('over its time, not counting what it waited for your approval; and with its sessions ended', async () => {
     const w = world();
     const id = await saved(w, queueInput({ maxMinutes: 60 }));
