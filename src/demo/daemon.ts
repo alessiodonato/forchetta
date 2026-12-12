@@ -321,7 +321,7 @@ export class DemoDaemon {
       exit: (agentId) => this.commander.enqueueExit(agentId).ok,
       cancel: (agentId, commandId) => void this.commander.cancel(agentId, commandId),
       isFolder: (dir) => isDir(dir),
-      notify: (notice) => this.hub.notify({ agentId: notice.agentId, kind: 'auto', title: notice.title, body: notice.body }),
+      notify: (notice) => this.hub.notify({ agentId: notice.agentId, kind: notice.kind ?? 'auto', title: notice.title, body: notice.body }),
       onChange: () => this.hub.automationsChanged(),
     });
     setInterval(() => void this.automations.tick(), 3000);

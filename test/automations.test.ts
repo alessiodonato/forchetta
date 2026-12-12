@@ -894,7 +894,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
     const bob = 'opened by @bob, whom GitHub does not show you as an owner, member or collaborator';
     expect(auto.items[1]).toMatchObject({ note: bob, association: 'CONTRIBUTOR', snapshot: { hash: expect.stringMatching(/^[0-9a-f]{64}$/), at: w.clock.now } });
     expect(auto.items[1]!.snapshot!.head).toBeUndefined();
-    expect(w.notices).toContainEqual({ agentId: id, title: 'issues: 2 wait for your approval', body: `"#8 Issue 8": ${bob}, and 1 more.` });
+    expect(w.notices).toContainEqual({ agentId: id, kind: 'held', title: 'issues: 2 wait for your approval', body: `"#8 Issue 8": ${bob}, and 1 more.` });
     expect(gh.notGet).toEqual([]);
     // forchetta auto ls counts them apart.
     expect(autoLine(w.automations.views()[0]!)).toMatchObject({ waiting: 0, held: 2 });
@@ -957,7 +957,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(auto.items.some((item) => item.number === 20)).toBe(false);
     expect(auto.seen).toContain(20);
     expect(w.runOf(id)).toMatchObject({ label: '#21 Issue 21' });
-    expect(w.notices).toContainEqual({ agentId: id, title: 'issues: 1 not in the queue', body: '1 not in the queue: 200 already wait for your approval.' });
+    expect(w.notices).toContainEqual({ agentId: id, kind: 'held', title: 'issues: 1 left out of the queue', body: '"#20 Issue 20" left out for good: 200 already wait for your approval, and Forchetta does not read it again. See it on GitHub.' });
     // A run stopped can start again; the runs over are trimmed, what waits for your approval is not.
     expect(w.automations.act(id, 'stop')).toEqual({ ok: true });
     expect(auto.items.filter((item) => item.status === 'held')).toHaveLength(AUTO_QUEUE_MAX);
@@ -1074,7 +1074,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(item).toMatchObject({ status: 'held', note: `its title or text changed on GitHub since Forchetta read it at ${new Date(read.at).toTimeString().slice(0, 5)}` });
     expect(item.snapshot!.hash).not.toBe(read.hash);
     expect(w.crews.list()).toEqual([]);
-    expect(w.notices.at(-1)).toEqual({ agentId: id, title: 'issues: 1 waits for your approval', body: `"#7 Issue 7": ${item.note}.` });
+    expect(w.notices.at(-1)).toEqual({ agentId: id, kind: 'held', title: 'issues: 1 waits for your approval', body: `"#7 Issue 7": ${item.note}.` });
     // Approved: it starts with what you looked at, the note of GitHub, and what was checked.
     expect(w.automations.act(id, 'approve', { itemId: item.id })).toEqual({ ok: true });
     expect(w.automations.act(id, 'approve', { itemId: item.id })).toEqual({ ok: false, error: 'this item does not wait for your approval' });
@@ -1214,7 +1214,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
     await w.automations.tick();
     expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'held', 'running']);
     const held = w.notices.filter((notice) => notice.title.endsWith('for your approval'));
-    expect(held).toEqual([{ agentId: id, title: 'issues: 3 wait for your approval', body: '"#1 Issue 1": opened by @someone1, whom GitHub does not show you as an owner, member or collaborator, and 2 more.' }]);
+    expect(held).toEqual([{ agentId: id, kind: 'held', title: 'issues: 3 wait for your approval', body: '"#1 Issue 1": opened by @someone1, whom GitHub does not show you as an owner, member or collaborator, and 2 more.' }]);
   });
 
   it('"again" keeps what was read: changed since, it waits for your approval before its run', async () => {
@@ -1314,6 +1314,25 @@ describe('GitHub: what starts a run by itself, and who', () => {
     view.release();
     expect(await resuming).toEqual({ ok: false, error: expect.stringMatching(/^it was paused again while gh looked \("#4 New checkout" failed: it passed its budget/) });
     expect(w.automations.get(id)!.paused?.by).toBe('forchetta');
+  });
+
+  it('the notice of what waits for your approval says how many in all, with a kind of its own', async () => {
+    const { gh, w, auto } = await issuesWorld();
+    const eve = (n: number) => restIssue(n, { user: { login: 'eve' }, author_association: 'NONE' });
+    gh.items.set('repos/acme/shop/issues/8', eve(8));
+    gh.list = [issue(8)];
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await settle();
+    expect(w.notices.at(-1)).toMatchObject({ kind: 'held', title: 'issues: 1 waits for your approval' });
+    // The next one takes its place: it counts both.
+    gh.items.set('repos/acme/shop/issues/9', eve(9));
+    gh.list = [issue(8), issue(9)];
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await settle();
+    expect(auto.items.map((item) => item.status)).toEqual(['held', 'held']);
+    expect(w.notices.at(-1)).toMatchObject({ kind: 'held', title: 'issues: 2 wait for your approval', body: expect.stringMatching(/^"#9 Issue 9": opened by @eve/) });
   });
 
   it('saving waits for gh: what changed meanwhile counts', async () => {

@@ -76,13 +76,13 @@ describe('the address of forchetta open', () => {
 
 describe('outside the window, in a browser', () => {
   function shell(extra: Partial<BrowserShellDeps> = {}) {
-    const seen = { titles: [] as string[], shown: [] as { title: string; tag: string; closed: boolean; click: () => void }[], focused: [] as string[] };
+    const seen = { titles: [] as string[], shown: [] as { title: string; tag: string; renotify?: boolean; closed: boolean; click: () => void }[], focused: [] as string[] };
     const post = browserShell({
       title: (text) => seen.titles.push(text),
       inFront: () => false,
       allowed: () => true,
       show: (title, options) => {
-        const one = { title, tag: options.tag, closed: false, click: () => {} };
+        const one = { title, tag: options.tag, renotify: options.renotify, closed: false, click: () => {} };
         seen.shown.push(one);
         return {
           close: () => void (one.closed = true),
@@ -124,6 +124,20 @@ describe('outside the window, in a browser', () => {
     post({ type: 'notify', id: '0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10', kind: 'auto', title: 'reviews is paused', body: 'acme/site is public' });
     post({ type: 'notify', id: '5d0c8a3e-1b7f-4e2a-8c6d-9a4b3f2e1d00', kind: 'auto', title: 'issues: 2 wait for your approval', body: '' });
     expect(seen.shown.map((one) => one.tag)).toEqual(['0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10:auto', '5d0c8a3e-1b7f-4e2a-8c6d-9a4b3f2e1d00:auto']);
+  });
+
+  it('a notice of an automation that takes the place of another says so again', () => {
+    const { post, seen } = shell();
+    post({ type: 'notify', id: '0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10', kind: 'held', title: 'issues: 1 waits for your approval', body: '' });
+    post({ type: 'notify', id: '0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10', kind: 'held', title: 'issues: 2 wait for your approval', body: '' });
+    post({ type: 'notify', id: '0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10', kind: 'auto', title: 'issues is paused', body: '' });
+    post({ type: 'notify', id: 'a', kind: 'waiting', title: 'shop waits for you', body: '' });
+    expect(seen.shown.map((one) => [one.tag, one.renotify])).toEqual([
+      ['0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10:held', true],
+      ['0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10:held', true],
+      ['0b6e1c1e-6f0a-4c3e-9d42-2f1b8e5a7c10:auto', true],
+      ['a', undefined],
+    ]);
   });
 
   it('shows none with the page in front, or not allowed', () => {

@@ -1084,7 +1084,7 @@ function main(): void {
     },
     notify: (notice) => {
       log(`${notice.title}: ${notice.body}`);
-      hub?.notify({ agentId: notice.agentId, kind: 'auto', title: notice.title, body: notice.body });
+      hub?.notify({ agentId: notice.agentId, kind: notice.kind ?? 'auto', title: notice.title, body: notice.body });
     },
     onChange: () => hub?.automationsChanged(),
   });

@@ -26,7 +26,7 @@ export interface BrowserShellDeps {
   /** The page can be seen and has the focus: the box says it already. */
   inFront: () => boolean;
   allowed: () => boolean;
-  show: (title: string, options: { body: string; tag: string }) => Shown;
+  show: (title: string, options: { body: string; tag: string; renotify?: boolean }) => Shown;
   focus: (agentId: string) => void;
 }
 
@@ -61,8 +61,9 @@ export function browserShell(deps: BrowserShellDeps = browserDeps()): (message: 
       const { id, kind, title, body } = message;
       if (!deps.allowed() || deps.inFront()) return;
       try {
-        // One per session and kind: a new wait takes the place of the one before.
-        const shown = deps.show(title, { body: body ?? '', tag: kind === 'waiting' ? id : `${id}:${kind}` });
+        // One per session and kind: a new wait takes the place of the one before. One of an automation that takes
+        // the place of another says so again (a new pause, more items that wait for your approval).
+        const shown = deps.show(title, { body: body ?? '', tag: kind === 'waiting' ? id : `${id}:${kind}`, ...(kind === 'auto' || kind === 'held' ? { renotify: true } : {}) });
         shown.onclick = () => {
           deps.focus(id);
           shown.close();

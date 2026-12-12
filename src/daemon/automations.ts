@@ -70,7 +70,7 @@ export interface AutomationsDeps {
   /** One issue or pull request, read on its own from its address (gh api, a GET); none in the demo. */
   githubItem?: (url: string) => Promise<ItemResult>;
   /** A notice of the Mac or the browser; its id is a session, or the automation when no session is its own. */
-  notify: (notice: { agentId: string; title: string; body: string }) => void;
+  notify: (notice: { agentId: string; kind?: 'held'; title: string; body: string }) => void;
   onChange: () => void;
   now?: () => number;
 }
@@ -637,7 +637,7 @@ export class Automations {
     let added = 0;
     let held = auto.items.filter((item) => item.status === 'held').length;
     let stopped = 0;
-    let leftOut = 0;
+    const out: string[] = [];
     let first: string | undefined;
     const errors: string[] = [];
     for (const { found, read } of reads) {
@@ -652,8 +652,10 @@ export class Automations {
       const item = newItem('github', githubFields(auto.trigger.what, read), at, read.number);
       item.snapshot = { hash: read.hash, ...(read.head ? { head: read.head } : {}), at };
       if (!authorAllowed(read.association, auto.authors)) {
+        // No room left for what waits for your approval: out for good (its number is taken), and said.
         if (held >= AUTO_QUEUE_MAX) {
-          leftOut += 1;
+          out.push(`"${item.label}"`);
+          this.deps.log(`automation "${auto.name}": "${item.label}" left out (@${read.login}, ${read.association}): ${AUTO_QUEUE_MAX} already wait for your approval`, 'warn');
           continue;
         }
         item.status = 'held';
@@ -671,17 +673,23 @@ export class Automations {
     auto.poll = { at: now, repo: result.repo, ...(error ? { error } : {}) };
     auto.seen = [...seen].slice(-SEEN_MAX);
     if (added + stopped > 0) this.deps.log(`automation "${auto.name}": ${added + stopped} new from ${result.repo}`);
-    if (stopped > 0 || leftOut > 0) this.notifyHeld(auto, stopped, first, leftOut);
+    if (stopped > 0 || out.length > 0) this.notifyHeld(auto, stopped, first, out);
     this.changed();
     if (added > 0) void this.tick();
   }
 
-  /** You are told what waits for your approval: how many, the first and why; and how many did not fit in the queue. */
-  private notifyHeld(auto: Automation, count: number, first: string | undefined, leftOut = 0): void {
-    const more = leftOut > 0 ? `${leftOut}${count > 0 ? ' more' : ''} not in the queue: ${AUTO_QUEUE_MAX} already wait for your approval.` : '';
-    const body = [first ? `${first}${count > 1 ? `, and ${count - 1} more` : ''}.` : '', more].filter(Boolean).join(' ');
-    const title = count > 0 ? `${auto.name}: ${count} ${count === 1 ? 'waits' : 'wait'} for your approval` : `${auto.name}: ${leftOut} not in the queue`;
-    this.deps.notify({ agentId: auto.id, title, body });
+  /**
+   * You are told what waits for your approval: how many in all (a notice of an automation takes the place of the one
+   * before), the first held now and why; and what was left out for good. A kind of its own: it does not take the
+   * place of a pause.
+   */
+  private notifyHeld(auto: Automation, stopped: number, first: string | undefined, out: readonly string[] = []): void {
+    const total = auto.items.filter((item) => item.status === 'held').length;
+    const them = out.length > 1 ? 'them' : 'it';
+    const left = out.length > 0 ? `${out[0]}${out.length > 1 ? ` and ${out.length - 1} more` : ''} left out for good: ${AUTO_QUEUE_MAX} already wait for your approval, and Forchetta does not read ${them} again. See ${them} on GitHub.` : '';
+    const body = [first ? `${first}${stopped > 1 ? `, and ${stopped - 1} more` : ''}.` : '', left].filter(Boolean).join(' ');
+    const title = stopped > 0 ? `${auto.name}: ${total} ${total === 1 ? 'waits' : 'wait'} for your approval` : `${auto.name}: ${out.length} left out of the queue`;
+    this.deps.notify({ agentId: auto.id, kind: 'held', title, body });
   }
 
   /**
