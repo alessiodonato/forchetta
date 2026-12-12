@@ -6,11 +6,12 @@ import { renderAutos } from '../src/cli/auto.ts';
 import { autoLine, cliApi } from '../src/daemon/cli-api.ts';
 import { Automations, type AutomationsDeps } from '../src/daemon/automations.ts';
 import { Crews } from '../src/daemon/crews.ts';
-import { githubItem, githubItems, itemPlace, parseItems, repoView } from '../src/daemon/github.ts';
+import { type GhRun, githubItem, githubItems, itemPlace, parseItems, repoView } from '../src/daemon/github.ts';
 import { keepsWorktree } from '../src/daemon/screen.ts';
 import type { Agent, QueuedCommand, UsageLimits } from '../src/shared/agent.ts';
 import {
   AUTO_DELIVERABLE,
+  type AutoTrigger,
   authorAllowed,
   checkedNote,
   cleanAutomation,
@@ -164,8 +165,61 @@ describe('an automation, as the panel sends it', () => {
   });
 });
 
+/**
+ * A gh of a test, with no network: it answers by what it is asked, from what the test sets, and keeps every call.
+ * gh api may only read: a call without --method GET, or with -f, -F, --field, --raw-field or --input, is kept apart.
+ */
+function fakeGh() {
+  const gh = {
+    calls: [] as string[][],
+    notGet: [] as string[][],
+    /** The repository, of the folder or as written: owner/name, its address, who can see it; or what gh fails with. */
+    repo: { name: 'acme/shop', url: 'https://github.com/acme/shop', visibility: 'PRIVATE' as string | undefined, fail: '' },
+    /** What gh issue list and gh pr list print. */
+    list: [] as Record<string, unknown>[],
+    /** What gh api answers, by path (repos/acme/shop/pulls/4): the item as REST gives it, or what gh fails with. */
+    items: new Map<string, Record<string, unknown>>(),
+    fails: new Map<string, string>(),
+    /** While set, the calls of that kind wait for it before they answer. */
+    hold: {} as { view?: Promise<void>; list?: Promise<void>; api?: Promise<void> },
+    run: (async () => ({ code: 0, stdout: '', stderr: '' })) as GhRun,
+  };
+  gh.run = async (args) => {
+    gh.calls.push(args);
+    if (args[0] === 'repo' && args[1] === 'view') {
+      if (gh.hold.view) await gh.hold.view;
+      if (gh.repo.fail) return { code: 1, stdout: '', stderr: gh.repo.fail };
+      return { code: 0, stdout: repoJson(gh.repo.visibility, gh.repo.url, gh.repo.name), stderr: '' };
+    }
+    if ((args[0] === 'issue' || args[0] === 'pr') && args[1] === 'list') {
+      if (gh.hold.list) await gh.hold.list;
+      return { code: 0, stdout: JSON.stringify(gh.list), stderr: '' };
+    }
+    if (args[0] === 'api') {
+      if (args[args.indexOf('--method') + 1] !== 'GET' || args.some((arg) => ['-f', '-F', '--field', '--raw-field', '--input'].includes(arg))) gh.notGet.push(args);
+      if (gh.hold.api) await gh.hold.api;
+      const path = args.at(-1) ?? '';
+      const fail = gh.fails.get(path);
+      if (fail) return { code: 1, stdout: '', stderr: fail };
+      const item = gh.items.get(path);
+      return item ? { code: 0, stdout: JSON.stringify(item), stderr: '' } : { code: 1, stdout: '{"message":"Not Found"}', stderr: 'gh: Not Found (HTTP 404)' };
+    }
+    return { code: 1, stdout: '', stderr: `gh ${args.join(' ')}: not in this test` };
+  };
+  return gh;
+}
+
+/** A Promise the test lets go of when it wants. */
+function held(): { promise: Promise<void>; release: () => void } {
+  let release = (): void => {};
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, release };
+}
+
 /** A daemon around Automations: real Crews, sessions that start at once, a clock you move. */
-function world(options: { templates?: CrewTemplate[]; file?: string; github?: AutomationsDeps['github']; holdStart?: Promise<void> } = {}) {
+function world(options: { templates?: CrewTemplate[]; file?: string; github?: AutomationsDeps['github']; gh?: ReturnType<typeof fakeGh>; holdStart?: Promise<void> } = {}) {
   const clock = { now: new Date(2026, 10, 23, 8, 0).getTime() };
   const agents = new Map<string, Agent>();
   const cost = new Map<string, number>();
@@ -203,6 +257,13 @@ function world(options: { templates?: CrewTemplate[]; file?: string; github?: Au
     cancel: (_agentId, commandId) => void cancelled.push(commandId),
     isFolder: (dir) => dir.startsWith('/Users/you/'),
     ...(options.github ? { github: options.github } : {}),
+    // A gh of the test, through the functions of github.ts that the daemon uses.
+    ...(options.gh
+      ? {
+          github: (cwd: string, trigger: Extract<AutoTrigger, { kind: 'github' }>) => githubItems(options.gh!.run, cwd, trigger),
+          githubRepo: (cwd: string, repo?: string) => repoView(options.gh!.run, cwd, repo),
+        }
+      : {}),
     notify: (notice) => void notices.push(notice),
     onChange: () => {},
     now: () => clock.now,
@@ -234,8 +295,8 @@ function world(options: { templates?: CrewTemplate[]; file?: string; github?: Au
   };
 }
 
-const saved = (w: ReturnType<typeof world>, input: Record<string, unknown> = queueInput()): string => {
-  const result = w.automations.save(input);
+const saved = async (w: ReturnType<typeof world>, input: Record<string, unknown> = queueInput()): Promise<string> => {
+  const result = await w.automations.save(input);
   if (!result.ok) throw new Error(result.error);
   return result.id;
 };
@@ -243,7 +304,7 @@ const saved = (w: ReturnType<typeof world>, input: Record<string, unknown> = que
 describe('the runs of an automation', () => {
   it('a queue: one run at a time, each a new team; delivered, its sessions end, then the next one', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     expect(w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' })).toEqual({ ok: true, added: 2 });
     await w.automations.tick();
     const run = w.runOf(id)!;
@@ -285,7 +346,7 @@ describe('the runs of an automation', () => {
 
   it('a run that keeps its sessions: delivered, its team goes on as it is', async () => {
     const w = world();
-    const id = saved(w, queueInput({ endSessions: false }));
+    const id = await saved(w, queueInput({ endSessions: false }));
     w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' });
     await w.automations.tick();
     const crew = w.crewOf(id);
@@ -300,7 +361,7 @@ describe('the runs of an automation', () => {
 
   it('over its budget: the run fails, its team stops, the automation pauses and you are told', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' });
     await w.automations.tick();
     const crew = w.crewOf(id);
@@ -332,7 +393,7 @@ describe('the runs of an automation', () => {
 
   it('over its time, not counting what it waited for your approval; and with its sessions ended', async () => {
     const w = world();
-    const id = saved(w, queueInput({ maxMinutes: 60 }));
+    const id = await saved(w, queueInput({ maxMinutes: 60 }));
     w.automations.act(id, 'add', { text: 'APP-1' });
     await w.automations.tick();
     const crew = w.crewOf(id);
@@ -355,7 +416,7 @@ describe('the runs of an automation', () => {
     expect(w.automations.get(id)!.items[0]).toMatchObject({ status: 'failed', note: 'it did not deliver in 60 minutes' });
 
     const v = world();
-    const other = saved(v);
+    const other = await saved(v);
     v.automations.act(other, 'add', { text: 'APP-9' });
     await v.automations.tick();
     v.endSessions(v.crewOf(other));
@@ -366,7 +427,7 @@ describe('the runs of an automation', () => {
 
   it('stopped by you: the run is cancelled, its team stops, the automation pauses; again puts it back', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'add', { text: 'APP-1' });
     await w.automations.tick();
     const crew = w.crewOf(id);
@@ -394,7 +455,7 @@ describe('the runs of an automation', () => {
       release = resolve;
     });
     const w = world({ holdStart: hold });
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'add', { text: 'APP-1' });
     const ticking = w.automations.tick();
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -411,7 +472,7 @@ describe('the runs of an automation', () => {
 
   it('waits for the limits of the plan, and for another automation at work in the same folder', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.setLimits({ at: w.clock.now, fiveHour: { percent: 84, resetsAt: w.clock.now + 30 * 60_000 } });
     w.automations.act(id, 'add', { text: 'APP-1' });
     await w.automations.tick();
@@ -425,7 +486,7 @@ describe('the runs of an automation', () => {
     await w.automations.tick();
     expect(w.runOf(id)!.label).toBe('APP-1');
 
-    const other = saved(w, queueInput({ name: 'docs', template: 'report', values: {}, goal: 'Write {item}' }));
+    const other = await saved(w, queueInput({ name: 'docs', template: 'report', values: {}, goal: 'Write {item}' }));
     w.automations.act(other, 'add', { text: 'the report' });
     await w.automations.tick();
     expect(w.runOf(other)).toBeUndefined();
@@ -435,7 +496,7 @@ describe('the runs of an automation', () => {
   it('a template gone, a folder gone or not trusted: the run fails and the automation pauses', async () => {
     const templates = [...TEMPLATES];
     const w = world({ templates });
-    const id = saved(w);
+    const id = await saved(w);
     templates.splice(0, 1);
     w.automations.act(id, 'add', { text: 'APP-1' });
     await w.automations.tick();
@@ -446,17 +507,17 @@ describe('the runs of an automation', () => {
 
     const v = world();
     v.setTrusted(false);
-    expect(v.automations.save(queueInput())).toMatchObject({ ok: false, error: expect.stringContaining('does not trust this folder') });
+    expect(await v.automations.save(queueInput())).toMatchObject({ ok: false, error: expect.stringContaining('does not trust this folder') });
     v.setTrusted(true);
-    expect(v.automations.save(queueInput({ cwd: '/elsewhere' }))).toEqual({ ok: false, error: 'the folder /elsewhere does not exist' });
-    saved(v);
-    expect(v.automations.save(queueInput({ name: 'FIXES' }))).toEqual({ ok: false, error: 'an automation called "FIXES" already exists' });
+    expect(await v.automations.save(queueInput({ cwd: '/elsewhere' }))).toEqual({ ok: false, error: 'the folder /elsewhere does not exist' });
+    await saved(v);
+    expect(await v.automations.save(queueInput({ name: 'FIXES' }))).toEqual({ ok: false, error: 'an automation called "FIXES" already exists' });
   });
 
   it('a schedule: the time past goes into the queue once, and the times missed while paused do not', async () => {
     const w = world();
     w.clock.now = new Date(2026, 10, 21, 10, 0).getTime();
-    const id = saved(w, queueInput({ name: 'nightly', trigger: { kind: 'schedule', days: [1, 2, 3, 4, 5], time: '09:00' }, goal: 'Update the dependencies of {date}', values: { ticket: 'deps-{date}' } }));
+    const id = await saved(w, queueInput({ name: 'nightly', trigger: { kind: 'schedule', days: [1, 2, 3, 4, 5], time: '09:00' }, goal: 'Update the dependencies of {date}', values: { ticket: 'deps-{date}' } }));
     await w.automations.tick();
     expect(w.automations.get(id)!.items).toEqual([]);
     expect(w.automations.views()[0]!.nextAt).toBe(new Date(2026, 10, 23, 9, 0).getTime());
@@ -498,7 +559,7 @@ describe('the runs of an automation', () => {
         return answers.shift() ?? { ok: true, repo: 'acme/shop', items: [] };
       },
     });
-    const id = saved(v, queueInput({ template: 'issues', values: {}, trigger: { kind: 'github', what: 'issues', label: 'forchetta' }, goal: 'Work on #{number}: {title}' }));
+    const id = await saved(v, queueInput({ template: 'issues', values: {}, trigger: { kind: 'github', what: 'issues', label: 'forchetta' }, goal: 'Work on #{number}: {title}' }));
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(asked).toEqual(['/Users/you/shop issues forchetta']);
     const auto = v.automations.get(id)!;
@@ -528,7 +589,7 @@ describe('the runs of an automation', () => {
       templates: [numbered],
       github: async () => ({ ok: true, repo: 'acme/shop', items: [{ number: 3, title: 'Old', url: 'u3', branch: 'old', createdAt: 0 }, { number: 4, title: 'New', url: 'u4', branch: 'feat', createdAt: Number.MAX_SAFE_INTEGER }] }),
     });
-    const reviews = saved(prs, queueInput({ name: 'reviews', template: 'issues', values: {}, trigger: { kind: 'github', what: 'prs' }, goal: 'Review #{number} on {branch}' }));
+    const reviews = await saved(prs, queueInput({ name: 'reviews', template: 'issues', values: {}, trigger: { kind: 'github', what: 'prs' }, goal: 'Review #{number} on {branch}' }));
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(prs.automations.get(reviews)!.items.map((item) => item.label)).toEqual(['#4 New']);
     expect(prs.automations.get(reviews)!.seen).toEqual([3, 4]);
@@ -536,18 +597,18 @@ describe('the runs of an automation', () => {
 
   it('another way to start takes the waiting items out; GitHub paused does not look; a team that throws fails the run', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'pause');
     w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' });
-    expect(w.automations.save(queueInput({ trigger: { kind: 'schedule', days: [1], time: '09:00' }, goal: 'Update', values: { ticket: '{date}' } }), id)).toEqual({ ok: true, id });
+    expect(await w.automations.save(queueInput({ trigger: { kind: 'schedule', days: [1], time: '09:00' }, goal: 'Update', values: { ticket: '{date}' } }), id)).toEqual({ ok: true, id });
     expect(w.automations.get(id)!.items).toEqual([]);
     // The same way to start, changed only in its goal: the queue stays.
     w.automations.act(id, 'add');
-    expect(w.automations.save(queueInput({ trigger: { kind: 'schedule', days: [1], time: '09:00' }, goal: 'Update all', values: { ticket: '{date}' } }), id)).toEqual({ ok: true, id });
+    expect(await w.automations.save(queueInput({ trigger: { kind: 'schedule', days: [1], time: '09:00' }, goal: 'Update all', values: { ticket: '{date}' } }), id)).toEqual({ ok: true, id });
     expect(w.automations.get(id)!.items).toHaveLength(1);
 
     const g = world({ github: async () => ({ ok: true, repo: 'acme/shop', items: [] }) });
-    const issues = saved(g, queueInput({ name: 'issues', trigger: { kind: 'github', what: 'issues', label: 'bug' }, goal: 'Fix #{number}', values: { ticket: '#{number}' } }));
+    const issues = await saved(g, queueInput({ name: 'issues', trigger: { kind: 'github', what: 'issues', label: 'bug' }, goal: 'Fix #{number}', values: { ticket: '#{number}' } }));
     g.automations.act(issues, 'pause');
     expect(g.automations.act(issues, 'add')).toEqual({ ok: false, error: 'it is paused: resume it, and it looks at GitHub' });
 
@@ -555,7 +616,7 @@ describe('the runs of an automation', () => {
     t.crews.spawn = async () => {
       throw new Error('tmux is gone');
     };
-    const broken = saved(t);
+    const broken = await saved(t);
     t.automations.act(broken, 'add', { text: 'APP-1' });
     await t.automations.tick();
     expect(t.automations.get(broken)!.items[0]).toMatchObject({ status: 'failed', note: 'the team did not start: Error: tmux is gone' });
@@ -565,7 +626,7 @@ describe('the runs of an automation', () => {
   it('is kept in its file: queue, runs and pauses come back after a restart of the daemon', async () => {
     const file = join(temp.dir, 'automations.json');
     const w = world({ file });
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'pause');
     w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' });
     await w.automations.tick();
@@ -578,10 +639,59 @@ describe('the runs of an automation', () => {
   });
 });
 
+/** An automation on every new pull request (no label) of the repository of its folder. */
+const everyPr = (patch: Record<string, unknown> = {}): Record<string, unknown> => queueInput({ name: 'reviews', trigger: { kind: 'github', what: 'prs' }, goal: 'Review #{number}', values: { ticket: '#{number}' }, ...patch });
+
+describe('GitHub: what starts a run by itself, and who', () => {
+  it('every new pull request: not saved for a public repository, nor when gh cannot tell; an internal one is', async () => {
+    const gh = fakeGh();
+    const w = world({ gh });
+    gh.repo.visibility = 'PUBLIC';
+    expect(await w.automations.save(everyPr())).toEqual({ ok: false, error: 'acme/shop is public: give it a label, so that only the pull requests you label go into the queue' });
+    expect(gh.calls).toEqual([['repo', 'view', '--json', 'nameWithOwner,visibility,url']]);
+    expect(w.automations.list()).toEqual([]);
+    // gh that cannot tell: refused with what gh says, never with "is public".
+    gh.repo.fail = 'To get started with GitHub CLI, please run:  gh auth login';
+    expect(await w.automations.save(everyPr())).toEqual({ ok: false, error: 'Forchetta cannot tell whether the repository is public (gh is not logged in: run gh auth login in a terminal). Give it a label, or save again once gh works' });
+    gh.repo.fail = '';
+    gh.repo.visibility = undefined;
+    expect(await w.automations.save(everyPr())).toEqual({ ok: false, error: 'GitHub did not say whether acme/shop is public. Give it a label, or save again once gh works' });
+    // Private or internal: saved.
+    gh.repo.visibility = 'INTERNAL';
+    const id = await saved(w, everyPr());
+    expect(w.automations.get(id)).toMatchObject({ name: 'reviews', trigger: { kind: 'github', what: 'prs' } });
+    // A change of it reads again: public now, the change is refused and the automation stays as it was.
+    gh.repo.visibility = 'PUBLIC';
+    expect(await w.automations.save(everyPr({ goal: 'Review #{number} again' }), id)).toMatchObject({ ok: false, error: expect.stringContaining('acme/shop is public') });
+    expect(w.automations.get(id)!.goal).toBe('Review #{number}');
+    // With a label: no look at the visibility, to save it or to list.
+    const views = gh.calls.filter((args) => args[0] === 'repo').length;
+    await saved(w, everyPr({ name: 'labelled', trigger: { kind: 'github', what: 'prs', label: 'review', repo: 'acme/shop' } }));
+    expect(gh.calls.filter((args) => args[0] === 'repo')).toHaveLength(views);
+    // A folder that does not exist: its own error, and gh is not asked.
+    const calls = gh.calls.length;
+    expect(await w.automations.save(everyPr({ name: 'other', cwd: '/elsewhere' }))).toEqual({ ok: false, error: 'the folder /elsewhere does not exist' });
+    expect(gh.calls).toHaveLength(calls);
+    // The demo has no gh: saved as before.
+    expect(await world().automations.save(everyPr())).toMatchObject({ ok: true });
+  });
+
+  it('saving waits for gh: what changed meanwhile counts', async () => {
+    const gh = fakeGh();
+    const view = held();
+    gh.hold.view = view.promise;
+    const w = world({ gh });
+    const pending = w.automations.save(everyPr());
+    await saved(w, queueInput({ name: 'REVIEWS' }));
+    view.release();
+    expect(await pending).toEqual({ ok: false, error: 'an automation called "reviews" already exists' });
+  });
+});
+
 describe('a team stopped', () => {
   it('cancels what was not taken yet, takes back its queued commands, and ends the waits of its sessions', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'add', { text: 'APP-1' });
     await w.automations.tick();
     const crew = w.crewOf(id);
@@ -625,7 +735,7 @@ describe('the end of a session of a run', () => {
 describe('forchetta auto', () => {
   it('lists the automations, adds to a queue, pauses and resumes them', async () => {
     const w = world();
-    const id = saved(w);
+    const id = await saved(w);
     w.automations.act(id, 'add', { text: 'APP-1\nAPP-2' });
     await w.automations.tick();
     const handle = cliApi({

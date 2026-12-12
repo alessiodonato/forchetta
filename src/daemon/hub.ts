@@ -247,7 +247,8 @@ export interface HubOptions {
   onDismissReopen?: (agentIds?: string[]) => void;
   /** The teams that start by themselves (daemon/automations.ts), and their changes. */
   automations?: () => AutomationView[];
-  onSaveAutomation?: (automation: unknown, id?: string) => { ok: boolean; id?: string; error?: string };
+  /** A Promise when gh has to read the repository first (every new pull request). */
+  onSaveAutomation?: (automation: unknown, id?: string) => { ok: boolean; id?: string; error?: string } | Promise<{ ok: boolean; id?: string; error?: string }>;
   onDeleteAutomation?: (id: string) => { ok: boolean; error?: string };
   onAutoAction?: (id: string, action: string, arg: { text?: string; itemId?: string }) => { ok: boolean; error?: string; added?: number };
   /** The whole thread of a team. */
@@ -453,8 +454,15 @@ export class Hub {
         } else if (message.type === 'dismissReopen' && this.options.onDismissReopen) {
           this.options.onDismissReopen(Array.isArray(message.agentIds) ? message.agentIds.filter((id): id is string => typeof id === 'string') : undefined);
         } else if (message.type === 'saveAutomation' && this.options.onSaveAutomation) {
-          const result = this.options.onSaveAutomation(message.automation, typeof message.id === 'string' ? message.id : undefined);
-          this.send(ws, { type: 'autoEdited', now: Date.now(), action: 'save', ...result });
+          const save = this.options.onSaveAutomation;
+          const automation: unknown = message.automation;
+          const id = typeof message.id === 'string' ? message.id : undefined;
+          void Promise.resolve()
+            .then(() => save(automation, id))
+            .then(
+              (result) => this.send(ws, { type: 'autoEdited', now: Date.now(), action: 'save', ...result }),
+              (error: unknown) => this.send(ws, { type: 'autoEdited', now: Date.now(), action: 'save', ok: false, error: String(error) }),
+            );
         } else if (message.type === 'deleteAutomation' && typeof message.id === 'string' && this.options.onDeleteAutomation) {
           const result = this.options.onDeleteAutomation(message.id);
           this.send(ws, { type: 'autoEdited', now: Date.now(), action: 'delete', id: message.id, ...result });

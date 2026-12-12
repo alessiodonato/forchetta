@@ -56,7 +56,7 @@ import { createDaemonServer } from './server.ts';
 import { promptPath, saveAttachment } from './attachments.ts';
 import { cliApi, isFolder } from './cli-api.ts';
 import { AUTO_ACTIONS, AUTO_TICK_MS, type AutoAction, Automations } from './automations.ts';
-import { ghRunner, githubItems } from './github.ts';
+import { ghRunner, githubItems, repoView } from './github.ts';
 import { Ledger, readLedger, whoOf } from './ledger.ts';
 import { describeTeam } from './describe.ts';
 import { createLog } from './log.ts';
@@ -1056,6 +1056,7 @@ function main(): void {
 
   const limits = new Limits();
   const ghPath = which('gh');
+  const noGh = (): string => `gh not found: install the GitHub CLI (${installHint('gh', which)}), then run gh auth login`;
   automations = new Automations({
     file: paths.automations,
     log,
@@ -1070,7 +1071,11 @@ function main(): void {
     isFolder,
     github: (cwd, trigger) => {
       const gh = ghPath ?? which('gh');
-      return gh ? githubItems(ghRunner(gh), cwd, trigger) : Promise.resolve({ ok: false as const, error: `gh not found: install the GitHub CLI (${installHint('gh', which)}), then run gh auth login` });
+      return gh ? githubItems(ghRunner(gh), cwd, trigger) : Promise.resolve({ ok: false as const, error: noGh() });
+    },
+    githubRepo: (cwd, repo) => {
+      const gh = ghPath ?? which('gh');
+      return gh ? repoView(ghRunner(gh), cwd, repo) : Promise.resolve({ ok: false as const, error: noGh() });
     },
     notify: (notice) => {
       log(`${notice.title}: ${notice.body}`);

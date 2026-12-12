@@ -6,11 +6,13 @@ import {
   AUTO_QUEUE_MAX,
   type AutoItem,
   type Automation,
+  type AutomationSpec,
   type AutomationView,
   autoNote,
   GITHUB_NOTE,
   cleanAutomation,
   dateOf,
+  everyPullRequest,
   FIVE_HOUR_STOP,
   fieldsOf,
   fillFields,
@@ -18,6 +20,7 @@ import {
   itemLabel,
   lastSlot,
   nextSlot,
+  publicPrsError,
   queueItems,
   runName,
   runValues,
@@ -28,7 +31,7 @@ import {
 import { cleanCrewSpec, CREW_NAME_MAX, type CrewSpec, type CrewTemplate } from '../shared/crew.ts';
 import { readDataJson, writeDataJson } from '../shared/data-file.ts';
 import type { Crews } from './crews.ts';
-import type { GithubResult } from './github.ts';
+import type { GithubResult, RepoRead } from './github.ts';
 
 // The teams that start by themselves (shared/automation.ts): their queues, the run at work, the last runs. Every
 // few seconds (tick) each automation that is not paused gets what its schedule or GitHub adds, and when it has no
@@ -59,6 +62,8 @@ export interface AutomationsDeps {
   isFolder: (dir: string) => boolean;
   /** The issues or pull requests of GitHub; none in the demo. */
   github?: (cwd: string, trigger: Extract<Automation['trigger'], { kind: 'github' }>) => Promise<GithubResult>;
+  /** The repository written, or the one of a folder, and whether it is public (gh repo view); none in the demo. */
+  githubRepo?: (cwd: string, repo?: string) => Promise<RepoRead>;
   /** A notice of the Mac or the browser; its id is a session, or the automation when no session is its own. */
   notify: (notice: { agentId: string; title: string; body: string }) => void;
   onChange: () => void;
@@ -142,19 +147,48 @@ export class Automations {
     });
   }
 
-  /** A new automation, or a change of one (`id`): checked, with its folder and its name. */
-  save(input: unknown, id?: string): Result<{ id: string }> {
-    const now = this.now();
+  /**
+   * A new automation, or a change of one (`id`): checked, with its folder and its name. On every new pull request
+   * (no label), gh reads first whether the repository is public: anyone could put a pull request in its queue, so it
+   * is refused there, and when gh cannot tell.
+   */
+  async save(input: unknown, id?: string): Promise<Result<{ id: string }>> {
+    const first = this.checked(input, id);
+    if ('error' in first) return { ok: false, error: first.error };
+    const trigger = first.spec.trigger;
+    if (!this.deps.githubRepo || trigger.kind !== 'github' || !everyPullRequest(trigger)) return this.apply(first.spec, first.old);
+    let read: RepoRead;
+    try {
+      read = await this.deps.githubRepo(first.spec.cwd, trigger.repo);
+    } catch (error) {
+      read = { ok: false, error: String(error) };
+    }
+    const refused = publicPrsError(trigger, read);
+    if (refused) return { ok: false, error: refused };
+    // What the wait can change: the automation gone, its name taken.
+    const again = this.checked(input, id);
+    if ('error' in again) return { ok: false, error: again.error };
+    return this.apply(again.spec, again.old);
+  }
+
+  /** The checks of an automation that need no gh: its fields, its name, its folder, and that Claude Code trusts it. */
+  private checked(input: unknown, id?: string): { spec: AutomationSpec; old?: Automation } | { error: string } {
     const checked = cleanAutomation(input, this.deps.templates());
-    if ('error' in checked) return { ok: false, error: checked.error };
+    if ('error' in checked) return checked;
     const spec = checked.spec;
     const old = id ? this.get(id) : undefined;
-    if (id && !old) return { ok: false, error: 'this automation is gone' };
-    if (this.automations.some((auto) => auto !== old && auto.name.toLowerCase() === spec.name.toLowerCase())) return { ok: false, error: `an automation called "${spec.name}" already exists` };
-    if (!this.deps.isFolder(spec.cwd)) return { ok: false, error: `the folder ${spec.cwd} does not exist` };
+    if (id && !old) return { error: 'this automation is gone' };
+    if (this.automations.some((auto) => auto !== old && auto.name.toLowerCase() === spec.name.toLowerCase())) return { error: `an automation called "${spec.name}" already exists` };
+    if (!this.deps.isFolder(spec.cwd)) return { error: `the folder ${spec.cwd} does not exist` };
     if (!this.deps.crews.trusted(spec.cwd)) {
-      return { ok: false, error: 'Claude Code does not trust this folder yet, and a team that starts by itself has nobody to answer its trust dialog: open the folder once with claude, accept it, then save again' };
+      return { error: 'Claude Code does not trust this folder yet, and a team that starts by itself has nobody to answer its trust dialog: open the folder once with claude, accept it, then save again' };
     }
+    return { spec, ...(old ? { old } : {}) };
+  }
+
+  /** An automation checked, kept: a change of one, or a new one. */
+  private apply(spec: AutomationSpec, old: Automation | undefined): Result<{ id: string }> {
+    const now = this.now();
     if (old) {
       const sameStart = JSON.stringify(old.trigger) === JSON.stringify(spec.trigger);
       // Items waiting with the fields of another way to start would leave {item} or {number} empty in the goal.
