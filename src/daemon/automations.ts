@@ -93,6 +93,8 @@ const START_GRACE_MS = 60_000;
 const SEEN_MAX = 2000;
 /** Issues or pull requests read on their own (gh api), at most, in one look at GitHub: the others in the next. */
 const READS_MAX = 20;
+/** What the pause of an automation on every new pull request of a public repository says, after the repository. */
+const PUBLIC_PAUSE = "without a label, anyone's new pull request would go into the queue";
 
 interface AutomationsFile {
   version: 1;
@@ -142,6 +144,8 @@ export class Automations {
   private readonly bornAt: number;
   /** Items of GitHub that gh could not read again before their run: when to try again, and what gh said. */
   private readonly rereadAt = new Map<string, { at: number; error: string }>();
+  /** The automations paused at the start whose repository gh was asked about once (checkPaused). */
+  private readonly pausedChecked = new Set<string>();
 
   constructor(private readonly deps: AutomationsDeps) {
     this.bornAt = this.now();
@@ -417,10 +421,33 @@ export class Automations {
 
   /** Paused by Forchetta: its repository is public, and anyone's new pull request would go into its queue. */
   private pausePublic(auto: Automation, repo: string, now: number): void {
-    const reason = `${repo} is public: without a label, anyone's new pull request would go into the queue. Edit it in the app and give it a label, then resume`;
+    const reason = `${repo} is public: ${PUBLIC_PAUSE}. Edit it in the app and give it a label, then resume`;
     auto.paused = { at: now, by: 'forchetta', reason };
     this.deps.log(`automation "${auto.name}" paused: ${repo} is public`, 'warn');
     this.deps.notify({ agentId: auto.id, title: `${auto.name} is paused`, body: `${reason}.` });
+  }
+
+  /**
+   * An automation on every new pull request already paused when this daemon started (by you, or after a run that
+   * failed), not looked at since: gh says once whether its repository is public, and if it is, the pause says so,
+   * with a notice, as for one not paused. Nothing else changes: it stays paused, and Resume reads again.
+   */
+  private checkPaused(auto: Automation): void {
+    const githubRepo = this.deps.githubRepo;
+    const paused = auto.paused;
+    if (!githubRepo || !paused || auto.trigger.kind !== 'github' || !everyPullRequest(auto.trigger) || this.pausedChecked.has(auto.id)) return;
+    if ((auto.poll?.at ?? 0) >= this.bornAt || paused.reason.includes(PUBLIC_PAUSE)) return;
+    this.pausedChecked.add(auto.id);
+    const start = startKey(auto);
+    void githubRepo(auto.cwd, auto.trigger.repo)
+      .then((read) => {
+        if (!this.automations.includes(auto) || startKey(auto) !== start || auto.paused !== paused || !read.ok || read.visibility !== 'PUBLIC') return;
+        const now = this.now();
+        auto.poll = { at: now, repo: read.repo };
+        this.pausePublic(auto, read.repo, now);
+        this.changed();
+      })
+      .catch(() => undefined);
   }
 
   /** Every few seconds: the runs at work and those that ended, what the schedules and GitHub add, the next runs. */
@@ -448,6 +475,7 @@ export class Automations {
           if (item.closing === 'asked') this.close(auto, item, now);
           else if (item.closing === 'kept') this.kept(item, now);
         }
+        if (auto.paused) this.checkPaused(auto);
         if (auto.paused || !this.automations.includes(auto)) continue;
         this.feed(auto, now);
         if (auto.items.some((item) => item.status === 'running')) continue;

@@ -714,7 +714,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
   });
 
   /** A file of var/ from before: an automation on every new pull request, #4 in its queue, a look a minute ago. */
-  const legacyFile = (name: string): { file: string; id: string } => {
+  const legacyFile = (name: string, patch: Record<string, unknown> = {}): { file: string; id: string } => {
     const at = new Date(2026, 10, 23, 8, 0).getTime();
     const id = randomUUID();
     const automation = {
@@ -725,6 +725,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
       seen: [4],
       poll: { at: at - 60_000, repo: 'acme/shop' },
       items: [{ id: randomUUID(), label: '#4 New checkout', fields: { number: '4', title: 'New checkout', url: 'https://github.com/acme/shop/pull/4', branch: 'feat/checkout' }, source: 'github', status: 'waiting', addedAt: at - 120_000, number: 4 }],
+      ...patch,
     };
     const file = join(temp.dir, name);
     writeFileSync(file, JSON.stringify({ version: 1, automations: [automation] }));
@@ -769,7 +770,59 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(v.runOf(other.id)).toMatchObject({ label: '#4 New checkout' });
   });
 
-  it('every new pull request: gh failing closes the gate, with no pause, until a look says it is not public', async () => {
+  it('saved before on every new pull request and paused already: a public repository is said in its pause, with a notice, once', async () => {
+    const paused = { at: new Date(2026, 10, 23, 7, 0).getTime(), by: 'you', reason: 'paused by you' };
+    const { file, id } = legacyFile('every-paused.json', { paused });
+    const gh = fakeGh();
+    gh.repo.visibility = 'PUBLIC';
+    const w = world({ gh, file });
+    await w.automations.tick();
+    await settle();
+    const reason = "acme/shop is public: without a label, anyone's new pull request would go into the queue. Edit it in the app and give it a label, then resume";
+    expect(w.automations.get(id)!.paused).toEqual({ at: w.clock.now, by: 'forchetta', reason });
+    expect(w.notices).toEqual([{ agentId: id, title: 'reviews is paused', body: `${reason}.` }]);
+    expect(JSON.parse(readFileSync(file, 'utf8')).automations[0].paused.by).toBe('forchetta');
+    // Asked once: the next ticks ask nothing more, and nothing is listed or started.
+    await w.automations.tick();
+    expect(gh.calls).toEqual([['repo', 'view', '--json', 'nameWithOwner,visibility,url']]);
+    expect(w.crews.list()).toEqual([]);
+    // A daemon started again on that file: said already, no second notice.
+    const again = world({ gh, file });
+    await again.automations.tick();
+    await settle();
+    expect(again.notices).toEqual([]);
+    // In a private repository it stays paused as it was, with no notice.
+    const other = legacyFile('every-paused-private.json', { paused });
+    const v = world({ gh: fakeGh(), file: other.file });
+    await v.automations.tick();
+    await settle();
+    expect(v.automations.get(other.id)!.paused).toEqual(paused);
+    expect(v.notices).toEqual([]);
+  });
+
+  it('every new pull request: a look that fails after one that said private closes the gate again, with no pause', async () => {
+    const { file, id } = legacyFile('every-closing.json');
+    const gh = fakeGh();
+    gh.items.set('repos/acme/shop/pulls/4', restJson());
+    const w = world({ gh, file });
+    busy(w);
+    await w.automations.tick();
+    await settle();
+    // Private: the gate opens, and #4 waits for the limits of the plan.
+    expect(w.automations.views()[0]!.wait).toMatch(/^waits for the 5-hour limit/);
+    // The next look fails while it still waits: then nothing starts, even with the limits gone.
+    gh.repo.fail = 'gh: API rate limit exceeded';
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await settle();
+    w.setLimits(undefined);
+    await w.automations.tick();
+    expect(w.crews.list()).toEqual([]);
+    expect(w.automations.views()[0]!.wait).toBe('waits to know whether the repository is public (gh: API rate limit exceeded)');
+    expect(w.automations.get(id)!.paused).toBeUndefined();
+  });
+
+  it('every new pull request: gh failing at the first look starts nothing, with no pause, until a look says it is not public', async () => {
     const { file, id } = legacyFile('every-failing.json');
     const gh = fakeGh();
     gh.items.set('repos/acme/shop/pulls/4', restJson());
