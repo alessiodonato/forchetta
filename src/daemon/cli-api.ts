@@ -87,25 +87,28 @@ export interface AutoLine {
   nextAt?: number;
   running?: { label: string; team?: string; startedAt?: number; usd?: number };
   waiting: number;
+  /** In the queue, waiting for your approval (GitHub): approved or taken out in the app. */
+  held: number;
   last?: { label: string; status: string; note?: string; usd?: number; endedAt?: number; where?: string };
   github?: { repo?: string; error?: string; at: number };
 }
 
 export function autoLine(view: AutomationView): AutoLine {
   const running = view.items.find((item) => item.status === 'running');
-  const last = view.items.filter((item) => item.status !== 'waiting' && item.status !== 'running').at(-1);
+  const last = view.items.filter((item) => item.status !== 'waiting' && item.status !== 'held' && item.status !== 'running').at(-1);
   return {
     id: view.id,
     name: view.name,
     template: view.template,
     cwd: view.cwd,
-    starts: triggerText(view.trigger),
+    starts: triggerText(view.trigger, view.authors),
     kind: view.trigger.kind,
     ...(view.paused ? { paused: view.paused.reason } : {}),
     ...(view.wait ? { wait: view.wait } : {}),
     ...(view.nextAt ? { nextAt: view.nextAt } : {}),
     ...(running ? { running: { label: running.label, ...(running.crewName ? { team: running.crewName } : {}), ...(running.startedAt ? { startedAt: running.startedAt } : {}), ...(view.usd !== undefined ? { usd: view.usd } : {}) } } : {}),
     waiting: view.items.filter((item) => item.status === 'waiting').length,
+    held: view.items.filter((item) => item.status === 'held').length,
     ...(last
       ? {
           last: {

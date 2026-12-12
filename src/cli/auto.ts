@@ -45,6 +45,7 @@ export function renderAutos(lines: readonly AutoLine[], io: Pick<RunIO, 'style'>
       out.push(`  ${s.mark('▶', 'claude', `at work: ${line.running.label}${parts ? ` (${parts})` : ''}${line.running.team ? s.dim(` · team "${line.running.team}"`) : ''}`)}`);
     }
     if (line.waiting > 0) out.push(`  ${s.dim('·')} ${line.waiting} waiting${line.wait ? s.dim(` · ${line.wait}`) : ''}`);
+    if (line.held > 0) out.push(`  ${s.mark('◆', 'amber', `${line.held} ${line.held === 1 ? 'waits' : 'wait'} for your approval: approve or take out in the app`)}`);
     if (line.nextAt && !line.paused) out.push(`  ${s.dim('·')} next run ${when(line.nextAt, now)}`);
     if (line.github?.error) out.push(`  ${s.mark('▲', 'amber', `GitHub: ${line.github.error}`)}`);
     if (line.last) {

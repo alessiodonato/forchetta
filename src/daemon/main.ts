@@ -56,7 +56,7 @@ import { createDaemonServer } from './server.ts';
 import { promptPath, saveAttachment } from './attachments.ts';
 import { cliApi, isFolder } from './cli-api.ts';
 import { AUTO_ACTIONS, AUTO_TICK_MS, type AutoAction, Automations } from './automations.ts';
-import { ghRunner, githubItems, repoView } from './github.ts';
+import { ghRunner, githubItem as readGithubItem, githubItems, repoView } from './github.ts';
 import { Ledger, readLedger, whoOf } from './ledger.ts';
 import { describeTeam } from './describe.ts';
 import { createLog } from './log.ts';
@@ -1076,6 +1076,11 @@ function main(): void {
     githubRepo: (cwd, repo) => {
       const gh = ghPath ?? which('gh');
       return gh ? repoView(ghRunner(gh), cwd, repo) : Promise.resolve({ ok: false as const, error: noGh() });
+    },
+    // By its address, with its host: no folder needed, and one that is gone does not make gh fail.
+    githubItem: (url) => {
+      const gh = ghPath ?? which('gh');
+      return gh ? readGithubItem(ghRunner(gh), homedir(), url) : Promise.resolve({ ok: false as const, error: noGh() });
     },
     notify: (notice) => {
       log(`${notice.title}: ${notice.body}`);

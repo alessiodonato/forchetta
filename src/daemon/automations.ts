@@ -4,7 +4,9 @@ import {
   AUTO_DELIVERABLE,
   AUTO_HISTORY_MAX,
   AUTO_QUEUE_MAX,
+  type AutoAuthors,
   type AutoItem,
+  authorAllowed,
   type Automation,
   type AutomationSpec,
   type AutomationView,
@@ -31,7 +33,7 @@ import {
 import { cleanCrewSpec, CREW_NAME_MAX, type CrewSpec, type CrewTemplate } from '../shared/crew.ts';
 import { readDataJson, writeDataJson } from '../shared/data-file.ts';
 import type { Crews } from './crews.ts';
-import type { GithubResult, RepoRead } from './github.ts';
+import type { GithubItem, GithubResult, ItemRead, ItemResult, RepoRead } from './github.ts';
 
 // The teams that start by themselves (shared/automation.ts): their queues, the run at work, the last runs. Every
 // few seconds (tick) each automation that is not paused gets what its schedule or GitHub adds, and when it has no
@@ -64,6 +66,8 @@ export interface AutomationsDeps {
   github?: (cwd: string, trigger: Extract<Automation['trigger'], { kind: 'github' }>) => Promise<GithubResult>;
   /** The repository written, or the one of a folder, and whether it is public (gh repo view); none in the demo. */
   githubRepo?: (cwd: string, repo?: string) => Promise<RepoRead>;
+  /** One issue or pull request, read on its own from its address (gh api, a GET); none in the demo. */
+  githubItem?: (url: string) => Promise<ItemResult>;
   /** A notice of the Mac or the browser; its id is a session, or the automation when no session is its own. */
   notify: (notice: { agentId: string; title: string; body: string }) => void;
   onChange: () => void;
@@ -86,6 +90,8 @@ const EXIT_TRIES = 3;
 const START_GRACE_MS = 60_000;
 /** Numbers of GitHub kept as taken, at most. */
 const SEEN_MAX = 2000;
+/** Issues or pull requests read on their own (gh api), at most, in one look at GitHub: the others in the next. */
+const READS_MAX = 20;
 
 interface AutomationsFile {
   version: 1;
@@ -97,6 +103,21 @@ const usdText = (usd: number): string => `$${usd.toFixed(2)}`;
 /** What a look at GitHub is for: the way to start, and the folder (its repository, when none is written). */
 function startKey(auto: Pick<Automation, 'trigger' | 'cwd'>): string {
   return `${JSON.stringify(auto.trigger)}\n${auto.cwd}`;
+}
+
+/** Whether an issue or pull request has the label of the trigger, if it has one; names of GitHub ignore the case. */
+function hasLabel(labels: readonly string[], label: string | undefined): boolean {
+  return !label || labels.some((name) => name.toLowerCase() === label.toLowerCase());
+}
+
+/** Why an item waits for your approval because of its author: what GitHub shows you of them, in plain words. */
+function authorReason(login: string, authors: AutoAuthors | undefined): string {
+  return `opened by @${login}, whom GitHub does not show you as an owner, member${authors === 'contributors' ? ', collaborator or past contributor' : ' or collaborator'}`;
+}
+
+/** The fields of a run from GitHub, from what was read of its item: the title checked is the title of the goal. */
+function githubFields(what: 'issues' | 'prs', read: ItemRead): Record<string, string> {
+  return { number: String(read.number), title: read.title, url: read.url, ...(what === 'prs' ? { branch: read.branch ?? '' } : {}) };
 }
 
 /** An item of the queue, from its fields. */
@@ -202,15 +223,28 @@ export class Automations {
   private apply(spec: AutomationSpec, old: Automation | undefined): Result<{ id: string }> {
     const now = this.now();
     if (old) {
-      const sameStart = JSON.stringify(old.trigger) === JSON.stringify(spec.trigger);
-      // Items waiting with the fields of another way to start would leave {item} or {number} empty in the goal.
-      if (fieldsOf(old.trigger).join() !== fieldsOf(spec.trigger).join()) {
-        const dropped = old.items.filter((item) => item.status === 'waiting').length;
-        old.items = old.items.filter((item) => item.status !== 'waiting');
-        if (dropped > 0) this.deps.log(`automation "${old.name}": ${dropped} waiting items taken out (another way to start)`);
+      // On GitHub with no repository written, the folder says which repository: another folder is another list.
+      const sameStart = JSON.stringify(old.trigger) === JSON.stringify(spec.trigger) && (old.trigger.kind !== 'github' || !!old.trigger.repo || old.cwd === spec.cwd);
+      // Items with the fields of another way to start would leave {item} or {number} empty in the goal; those of
+      // another list of GitHub are not of this one (the next look takes, once each, those that are).
+      if ((!sameStart && old.trigger.kind === 'github') || fieldsOf(old.trigger).join() !== fieldsOf(spec.trigger).join()) {
+        const dropped = old.items.filter((item) => item.status === 'waiting' || item.status === 'held').length;
+        old.items = old.items.filter((item) => item.status !== 'waiting' && item.status !== 'held');
+        if (dropped > 0) this.deps.log(`automation "${old.name}": ${dropped} items of the queue taken out (another way to start)`);
       }
+      const authorsBefore = old.authors;
       Object.assign(old, spec);
       if (!spec.values) delete old.values;
+      if (!spec.authors) delete old.authors;
+      // More people start by themselves now: those held only for their author, and let in now, go back to the queue.
+      if (old.authors !== authorsBefore) {
+        for (const item of old.items) {
+          if (item.status !== 'held' || !item.association || !authorAllowed(item.association, old.authors)) continue;
+          item.status = 'waiting';
+          delete item.note;
+          delete item.association;
+        }
+      }
       if (!sameStart) {
         // Maybe another repository: whether it is public is read again before anything starts.
         this.notPublic.delete(old.id);
@@ -292,7 +326,7 @@ export class Automations {
       }
       case 'cancel': {
         const item = auto.items.find((candidate) => candidate.id === arg?.itemId);
-        if (!item || item.status !== 'waiting') return { ok: false, error: 'this item does not wait in the queue' };
+        if (!item || (item.status !== 'waiting' && item.status !== 'held')) return { ok: false, error: 'this item does not wait in the queue' };
         auto.items = auto.items.filter((candidate) => candidate !== item);
         break;
       }
@@ -448,7 +482,7 @@ export class Automations {
     const unknown = everyPullRequest(auto.trigger) && !this.notPublic.has(auto.id) && (auto.poll?.at ?? 0) < this.bornAt;
     if (!force && !unknown && auto.poll && now - auto.poll.at < GITHUB_EVERY_MS) return;
     const github = this.deps.github;
-    if (!github) {
+    if (!github || !this.deps.githubItem) {
       if (!auto.poll?.error) {
         auto.poll = { at: now, error: 'GitHub is not checked here' };
         this.changed();
@@ -463,7 +497,12 @@ export class Automations {
       .finally(() => this.polling.delete(auto.id));
   }
 
-  private polled(id: string, start: string, result: GithubResult): void {
+  /**
+   * What a look at GitHub found. Each new number is read on its own (who opened it, its state and labels, a hash of
+   * its text and its last commit) before it goes into the queue: its author lets it start, or it waits for your
+   * approval, with a notice.
+   */
+  private async polled(id: string, start: string, result: GithubResult): Promise<void> {
     const auto = this.get(id);
     // Changed or paused while gh ran: this answer is for another list, or for later.
     if (!auto || auto.trigger.kind !== 'github' || startKey(auto) !== start || auto.paused) return;
@@ -493,27 +532,85 @@ export class Automations {
       }
       this.notPublic.add(auto.id);
     }
-    auto.poll = { at: now, repo: result.repo };
     const seen = new Set(auto.seen ?? []);
-    const unlabelledPrs = auto.trigger.what === 'prs' && !auto.trigger.label;
-    let added = 0;
+    // In the queue or at work already (a list changed while it ran): taken, not queued twice.
+    const queued = new Set(auto.items.filter((item) => item.status === 'waiting' || item.status === 'held' || item.status === 'running').map((item) => item.fields.url));
+    // A full queue reads nothing: the others are read when it has room.
+    const room = Math.min(READS_MAX, AUTO_QUEUE_MAX - auto.items.filter((item) => item.status === 'waiting').length);
+    const taken: number[] = [];
+    const fresh: GithubItem[] = [];
     for (const found of result.items) {
       if (seen.has(found.number)) continue;
-      seen.add(found.number);
       // Without a label, only the pull requests opened since the automation was saved.
-      if (unlabelledPrs && (found.createdAt ?? 0) < auto.since) continue;
-      if (auto.items.filter((item) => item.status === 'waiting').length >= AUTO_QUEUE_MAX) {
-        seen.delete(found.number);
-        break;
+      if ((every && (found.createdAt ?? 0) < auto.since) || queued.has(found.url)) {
+        taken.push(found.number);
+        continue;
       }
-      const fields: Record<string, string> = { number: String(found.number), title: found.title, url: found.url, ...(auto.trigger.what === 'prs' ? { branch: found.branch ?? '' } : {}) };
-      auto.items.push(newItem('github', fields, now, found.number));
-      added += 1;
+      if (fresh.length >= room) break;
+      fresh.push(found);
     }
+    const reads: { found: GithubItem; read: ItemResult }[] = [];
+    for (const found of fresh) {
+      let read: ItemResult;
+      try {
+        read = await this.deps.githubItem!(found.url);
+      } catch (error) {
+        read = { ok: false, error: String(error) };
+      }
+      reads.push({ found, read });
+    }
+    // Changed or paused while gh read them: for another list, or for later; the next look reads them again.
+    if (!this.automations.includes(auto) || startKey(auto) !== start || auto.paused) return;
+    const at = this.now();
+    for (const number of taken) seen.add(number);
+    let added = 0;
+    let held = auto.items.filter((item) => item.status === 'held').length;
+    let stopped = 0;
+    let leftOut = 0;
+    let first: string | undefined;
+    const errors: string[] = [];
+    for (const { found, read } of reads) {
+      // Not read: not taken either, read again in the next look.
+      if (!read.ok && !read.gone) {
+        errors.push(`#${found.number} on GitHub (${read.error})`);
+        continue;
+      }
+      seen.add(found.number);
+      // Gone, closed, the label taken off, moved, or an issue that is a pull request now: nothing to start.
+      if (!read.ok || !read.open || read.pr || read.number !== found.number || !hasLabel(read.labels, auto.trigger.label)) continue;
+      const item = newItem('github', githubFields(auto.trigger.what, read), at, read.number);
+      item.snapshot = { hash: read.hash, ...(read.head ? { head: read.head } : {}), at };
+      if (!authorAllowed(read.association, auto.authors)) {
+        if (held >= AUTO_QUEUE_MAX) {
+          leftOut += 1;
+          continue;
+        }
+        item.status = 'held';
+        item.note = authorReason(read.login, auto.authors);
+        item.association = read.association;
+        held += 1;
+        stopped += 1;
+        first ??= `"${item.label}": ${item.note}`;
+        this.deps.log(`automation "${auto.name}": "${item.label}" waits for your approval (@${read.login}, ${read.association})`);
+      } else added += 1;
+      auto.items.push(item);
+    }
+    const error = errors.length > 0 ? `could not read ${errors[0]}${errors.length > 1 ? `, and ${errors.length - 1} more` : ''}` : undefined;
+    if (error && auto.poll?.error !== error) this.deps.log(`automation "${auto.name}": ${error}`, 'warn');
+    auto.poll = { at: now, repo: result.repo, ...(error ? { error } : {}) };
     auto.seen = [...seen].slice(-SEEN_MAX);
-    if (added > 0) this.deps.log(`automation "${auto.name}": ${added} new from ${result.repo}`);
+    if (added + stopped > 0) this.deps.log(`automation "${auto.name}": ${added + stopped} new from ${result.repo}`);
+    if (stopped > 0 || leftOut > 0) this.notifyHeld(auto, stopped, first, leftOut);
     this.changed();
     if (added > 0) void this.tick();
+  }
+
+  /** You are told what waits for your approval: how many, the first and why; and how many did not fit in the queue. */
+  private notifyHeld(auto: Automation, count: number, first: string | undefined, leftOut = 0): void {
+    const more = leftOut > 0 ? `${leftOut}${count > 0 ? ' more' : ''} not in the queue: ${AUTO_QUEUE_MAX} already wait for your approval.` : '';
+    const body = [first ? `${first}${count > 1 ? `, and ${count - 1} more` : ''}.` : '', more].filter(Boolean).join(' ');
+    const title = count > 0 ? `${auto.name}: ${count} ${count === 1 ? 'waits' : 'wait'} for your approval` : `${auto.name}: ${leftOut} not in the queue`;
+    this.deps.notify({ agentId: auto.id, title, body });
   }
 
   /** The next item starts: a team from the template, the goal to its lead. */
@@ -697,7 +794,8 @@ export class Automations {
 
   /** The runs that ended, the last ones only: the older go, and their teams leave the daemon when they ended. */
   private trim(auto: Automation): void {
-    const over = auto.items.filter((item) => item.status !== 'waiting' && item.status !== 'running');
+    // Waiting for your approval is in the queue, not a run that ended.
+    const over = auto.items.filter((item) => item.status !== 'waiting' && item.status !== 'held' && item.status !== 'running');
     const extra = over.length - AUTO_HISTORY_MAX;
     if (extra <= 0) return;
     const gone = new Set(over.slice(0, extra).filter((item) => item.closing !== 'asked'));
