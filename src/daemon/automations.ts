@@ -11,6 +11,7 @@ import {
   type AutomationSpec,
   type AutomationView,
   autoNote,
+  checkedNote,
   GITHUB_NOTE,
   cleanAutomation,
   dateOf,
@@ -76,8 +77,8 @@ export interface AutomationsDeps {
 
 export type Result<T extends object = object> = ({ ok: true } & T) | { ok: false; error: string };
 
-export type AutoAction = 'pause' | 'resume' | 'add' | 'cancel' | 'stop' | 'retry' | 'close';
-export const AUTO_ACTIONS: readonly AutoAction[] = ['pause', 'resume', 'add', 'cancel', 'stop', 'retry', 'close'];
+export type AutoAction = 'pause' | 'resume' | 'add' | 'cancel' | 'approve' | 'stop' | 'retry' | 'close';
+export const AUTO_ACTIONS: readonly AutoAction[] = ['pause', 'resume', 'add', 'cancel', 'approve', 'stop', 'retry', 'close'];
 /** How often the automations look at their runs, their schedules and GitHub. */
 export const AUTO_TICK_MS = 20_000;
 
@@ -139,6 +140,8 @@ export class Automations {
    */
   private readonly notPublic = new Set<string>();
   private readonly bornAt: number;
+  /** Items of GitHub that gh could not read again before their run: when to try again, and what gh said. */
+  private readonly rereadAt = new Map<string, { at: number; error: string }>();
 
   constructor(private readonly deps: AutomationsDeps) {
     this.bornAt = this.now();
@@ -328,6 +331,19 @@ export class Automations {
         const item = auto.items.find((candidate) => candidate.id === arg?.itemId);
         if (!item || (item.status !== 'waiting' && item.status !== 'held')) return { ok: false, error: 'this item does not wait in the queue' };
         auto.items = auto.items.filter((candidate) => candidate !== item);
+        this.rereadAt.delete(item.id);
+        break;
+      }
+      case 'approve': {
+        // What you approve is what the panel shows: the item as it was read when it was held. Nothing is read now:
+        // if it changed since, it is held again before its run.
+        const item = auto.items.find((candidate) => candidate.id === arg?.itemId);
+        if (!item || item.status !== 'held') return { ok: false, error: 'this item does not wait for your approval' };
+        item.status = 'waiting';
+        item.approvedAt = now;
+        delete item.note;
+        delete item.association;
+        this.deps.log(`automation "${auto.name}": "${item.label}" approved`);
         break;
       }
       case 'stop': {
@@ -425,8 +441,22 @@ export class Automations {
         if (auto.paused || !this.automations.includes(auto)) continue;
         this.feed(auto, now);
         if (auto.items.some((item) => item.status === 'running')) continue;
-        const next = auto.items.find((item) => item.status === 'waiting');
-        if (next && !this.waitReason(auto, now)) await this.start(auto, next, now);
+        // An item of GitHub held, or out of the queue, before its run: the next one, in the same look (a queue from
+        // before an update goes in minutes, not one item each look); then one notice for those held.
+        let held = 0;
+        let first: string | undefined;
+        for (let n = 0; n < READS_MAX; n++) {
+          const next = auto.items.find((item) => item.status === 'waiting');
+          if (!next || this.waitReason(auto, this.now())) break;
+          await this.start(auto, next, this.now());
+          if (next.status === 'held') {
+            held += 1;
+            first ??= `"${next.label}": ${next.note ?? ''}`;
+          }
+          const out = next.status === 'held' || (next.status === 'cancelled' && next.startedAt === undefined);
+          if (!out || auto.paused || !this.automations.includes(auto)) break;
+        }
+        if (held > 0) this.notifyHeld(auto, held, first);
       }
     } catch (error) {
       this.deps.log(`automations: ${String(error)}`, 'error');
@@ -441,6 +471,9 @@ export class Automations {
       const repo = auto.trigger.repo ?? auto.poll?.repo ?? 'the repository';
       return `waits to know whether ${repo} is public${auto.poll?.error ? ` (${auto.poll.error})` : ''}`;
     }
+    const next = auto.items.find((item) => item.status === 'waiting');
+    const again = next ? this.rereadAt.get(next.id) : undefined;
+    if (next && again && again.at > now) return `could not read "${next.label}" on GitHub again (${again.error}): it tries at ${timeOf(again.at)}`;
     for (const other of this.automations) {
       if (other.cwd !== auto.cwd) continue;
       for (const item of other.items) {
@@ -613,8 +646,75 @@ export class Automations {
     this.deps.notify({ agentId: auto.id, title, body });
   }
 
-  /** The next item starts: a team from the template, the goal to its lead. */
-  private async start(auto: Automation, item: AutoItem, now: number): Promise<void> {
+  /**
+   * An item of GitHub read again just before its run, and decided on what it is now. It starts if it is still open,
+   * with the label, by an author let in (or approved), and unchanged since Forchetta read it. Closed, without the
+   * label, gone, moved, or an issue that is a pull request now: it leaves the queue, with the reason. Changed, or by
+   * someone else: held for your approval, with what was read now (what you approve). gh failing: it waits, and is
+   * read again later. What was read when it starts; undefined when it does not start now.
+   */
+  private async reread(auto: Automation, item: AutoItem): Promise<ItemRead | undefined> {
+    const before = startKey(auto);
+    let read: ItemResult;
+    try {
+      read = this.deps.githubItem ? await this.deps.githubItem(item.fields.url ?? '') : { ok: false, error: 'GitHub is not checked here' };
+    } catch (error) {
+      read = { ok: false, error: String(error) };
+    }
+    // Taken out (× or another way to start), stopped, paused or changed meanwhile: nothing to decide here now.
+    if (!this.automations.includes(auto) || auto.paused || !auto.items.includes(item) || item.status !== 'waiting' || startKey(auto) !== before || auto.trigger.kind !== 'github') return undefined;
+    const now = this.now();
+    if (!read.ok && !read.gone) {
+      this.rereadAt.set(item.id, { at: now + GITHUB_EVERY_MS, error: read.error });
+      this.deps.onChange();
+      return undefined;
+    }
+    this.rereadAt.delete(item.id);
+    const label = auto.trigger.label;
+    const out = !read.ok
+      ? `not on GitHub any more (${read.error}): deleted, hidden, or out of reach of your gh`
+      : item.number !== undefined && read.number !== item.number
+        ? `it moved on GitHub, to ${read.url}`
+        : !read.open
+          ? 'closed on GitHub before it started'
+          : read.pr
+            ? 'it became a pull request on GitHub, and this automation takes issues'
+            : !hasLabel(read.labels, label)
+              ? `its label "${label}" was taken off on GitHub`
+              : undefined;
+    if (out || !read.ok) {
+      this.finish(auto, item, 'cancelled', out, now);
+      return undefined;
+    }
+    // The title of the goal and of the panel is the one just checked.
+    item.fields = { ...item.fields, ...githubFields(auto.trigger.what, read) };
+    item.label = itemLabel('github', item.fields);
+    const was = item.snapshot;
+    const changed = !was
+      ? undefined
+      : read.hash !== was.hash
+        ? `its title or text changed on GitHub since Forchetta read it at ${timeOf(was.at)}`
+        : (read.head ?? '') !== (was.head ?? '')
+          ? `new commits on GitHub since Forchetta read it at ${timeOf(was.at)}`
+          : undefined;
+    const reason = changed ?? (item.approvedAt === undefined && !authorAllowed(read.association, auto.authors) ? authorReason(read.login, auto.authors) : undefined);
+    if (!reason) return read;
+    item.status = 'held';
+    item.note = reason;
+    item.snapshot = { hash: read.hash, ...(read.head ? { head: read.head } : {}), at: now };
+    // Held for its author only: more people let in later can send it back to the queue.
+    if (changed) delete item.association;
+    else item.association = read.association;
+    this.deps.log(`automation "${auto.name}": "${item.label}" waits for your approval: ${reason}`);
+    this.changed();
+    return undefined;
+  }
+
+  /** The next item starts: a team from the template, the goal to its lead. From GitHub, read again first. */
+  private async start(auto: Automation, item: AutoItem, asked: number): Promise<void> {
+    const read = item.source === 'github' ? await this.reread(auto, item) : undefined;
+    if (item.source === 'github' && !read) return;
+    const now = read ? this.now() : asked;
     const fail = (why: string): void => {
       item.status = 'running';
       this.finish(auto, item, 'failed', why, now);
@@ -671,7 +771,7 @@ export class Automations {
     const crew = this.deps.crews.get(created.crewId);
     const lead = crew?.lead.kind === 'claude' ? crew.lead.name : undefined;
     if (!crew || !lead) return this.finish(auto, item, 'failed', 'the team has no Claude lead', this.now());
-    const goal = `${fillFields(auto.goal, item.fields)}\n\n${autoNote(auto.name)}${item.source === 'github' ? `\n${GITHUB_NOTE}` : ''}`;
+    const goal = `${fillFields(auto.goal, item.fields)}\n\n${autoNote(auto.name)}${item.source === 'github' ? `\n${GITHUB_NOTE}` : ''}${read ? `\n${checkedNote(read.url, read.head)}` : ''}`;
     const sent = this.deps.crews.request(created.crewId, [lead], goal);
     if (!sent.ok) return this.finish(auto, item, 'failed', `the goal did not reach ${lead}: ${sent.error}`, this.now());
     this.changed();
