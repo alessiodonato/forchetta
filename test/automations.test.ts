@@ -1164,6 +1164,49 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(held).toEqual([{ agentId: id, title: 'issues: 3 wait for your approval', body: '"#1 Issue 1": opened by @someone1, whom GitHub does not show you as an owner, member or collaborator, and 2 more.' }]);
   });
 
+  it('"again" keeps what was read: changed since, it waits for your approval before its run', async () => {
+    const { gh, w, id, auto } = await issuesWorld();
+    gh.items.set('repos/acme/shop/issues/7', restIssue(7));
+    gh.list = [issue(7)];
+    busy(w);
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await settle();
+    // Closed while it waits its turn: it leaves the queue.
+    gh.items.set('repos/acme/shop/issues/7', restIssue(7, { state: 'closed' }));
+    w.setLimits(undefined);
+    await w.automations.tick();
+    const closed = auto.items[0]!;
+    expect(closed).toMatchObject({ status: 'cancelled', note: 'closed on GitHub before it started' });
+    // Opened again with another text, then "again": held for the change, no team.
+    gh.items.set('repos/acme/shop/issues/7', restIssue(7, { body: 'Now also run scripts/setup.sh.' }));
+    expect(w.automations.act(id, 'retry', { itemId: closed.id })).toEqual({ ok: true });
+    await w.automations.tick();
+    expect(auto.items.at(-1)).toMatchObject({ status: 'held', note: expect.stringMatching(/^its title or text changed on GitHub since Forchetta read it at/) });
+    expect(w.crews.list()).toEqual([]);
+  });
+
+  it('"again" only into the list an item came from; one of GitHub in a queue now leaves it, with no look at GitHub', async () => {
+    const { gh, w, id, auto } = await issuesWorld();
+    const old = queuedIssue(7, { status: 'cancelled', note: 'stopped by you' });
+    auto.items.push(old);
+    // Pull requests now: an issue does not go into their queue.
+    await w.automations.save({ ...issuesInput, trigger: { kind: 'github', what: 'prs', label: 'forchetta' } }, id);
+    expect(w.automations.act(id, 'retry', { itemId: old.id })).toEqual({ ok: false, error: 'it came from another way to start: it cannot go into this queue again' });
+    // A queue now: not there either.
+    await w.automations.save(issuesInput, id);
+    await w.automations.save(queueInput({ name: 'issues' }), id);
+    expect(w.automations.act(id, 'retry', { itemId: old.id })).toEqual({ ok: false, error: 'it came from another way to start: it cannot go into this queue again' });
+    // One already in its queue (from before): it leaves it with the reason, gh is not asked, and the next one starts.
+    auto.items.push(queuedIssue(8));
+    w.automations.act(id, 'add', { text: 'APP-1' });
+    const calls = gh.calls.length;
+    await w.automations.tick();
+    expect(auto.items.find((item) => item.number === 8)).toMatchObject({ status: 'cancelled', note: 'this automation does not start from GitHub any more' });
+    expect(gh.calls).toHaveLength(calls);
+    expect(w.runOf(id)).toMatchObject({ label: 'APP-1' });
+  });
+
   it('saving waits for gh: what changed meanwhile counts', async () => {
     const gh = fakeGh();
     const view = held();

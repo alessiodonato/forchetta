@@ -366,8 +366,15 @@ export class Automations {
       case 'retry': {
         const item = auto.items.find((candidate) => candidate.id === arg?.itemId);
         if (!item || (item.status !== 'failed' && item.status !== 'cancelled')) return { ok: false, error: 'only a run that failed or was stopped can start again' };
+        // From GitHub, only into the list it came from: issues, or pull requests.
+        if (item.source === 'github' && (auto.trigger.kind !== 'github' || /\/pull\/\d+\/?$/.test(item.fields.url ?? '') !== (auto.trigger.what === 'prs'))) {
+          return { ok: false, error: 'it came from another way to start: it cannot go into this queue again' };
+        }
         if (auto.items.filter((candidate) => candidate.status === 'waiting').length >= AUTO_QUEUE_MAX) return { ok: false, error: `the queue holds ${AUTO_QUEUE_MAX} items at most` };
-        auto.items.push(newItem(item.source, { ...item.fields }, now, item.number));
+        const again = newItem(item.source, { ...item.fields }, now, item.number);
+        // What Forchetta read of it last (or what you approved): a change since then holds it again before its run.
+        if (item.snapshot) again.snapshot = { ...item.snapshot };
+        auto.items.push(again);
         break;
       }
       default:
@@ -712,6 +719,8 @@ export class Automations {
 
   /** The next item starts: a team from the template, the goal to its lead. From GitHub, read again first. */
   private async start(auto: Automation, item: AutoItem, asked: number): Promise<void> {
+    // An item of GitHub in an automation that starts some other way now: nothing to read, nothing to start.
+    if (item.source === 'github' && auto.trigger.kind !== 'github') return this.finish(auto, item, 'cancelled', 'this automation does not start from GitHub any more', asked);
     const read = item.source === 'github' ? await this.reread(auto, item) : undefined;
     if (item.source === 'github' && !read) return;
     const now = read ? this.now() : asked;
