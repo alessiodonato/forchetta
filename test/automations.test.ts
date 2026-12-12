@@ -11,13 +11,17 @@ import { keepsWorktree } from '../src/daemon/screen.ts';
 import type { Agent, QueuedCommand, UsageLimits } from '../src/shared/agent.ts';
 import {
   AUTO_DELIVERABLE,
+  authorAllowed,
+  checkedNote,
   cleanAutomation,
   daysText,
   defaultGoal,
+  everyPullRequest,
   fillFields,
   itemLabel,
   lastSlot,
   nextSlot,
+  publicPrsError,
   queueItems,
   runName,
   runValues,
@@ -118,6 +122,45 @@ describe('an automation, as the panel sends it', () => {
     expect(runName('nightly fixes', 'a very long item that goes on and on')).toHaveLength(40);
     expect(queueItems(' APP-1 \n\nAPP-2\nAPP-1\r\n')).toEqual(['APP-1', 'APP-2']);
     expect(defaultGoal({ kind: 'github', what: 'issues', label: 'x' })).toContain('Fixes #{number}');
+    // gh with the address of the item: the folder may point at another repository.
+    expect(defaultGoal({ kind: 'github', what: 'issues', label: 'x' })).toContain('gh issue view {url}');
+    expect(defaultGoal({ kind: 'github', what: 'prs' })).toContain('gh pr view {url} and gh pr diff {url}');
+    expect(checkedNote('https://github.com/acme/shop/pull/4', 'a1b2c3d')).toContain('Forchetta checked https://github.com/acme/shop/pull/4 at commit a1b2c3d just before this run.');
+    expect(checkedNote('https://github.com/acme/shop/issues/7')).toBe('(Forchetta checked https://github.com/acme/shop/issues/7 just before this run. Use that URL with gh, not the number alone: this folder may point at another repository.)');
+  });
+
+  it('GitHub: who starts a run by themselves, and when every new pull request may not be the way to start', () => {
+    const prs = { kind: 'github' as const, what: 'prs' as const };
+    const github = { trigger: { kind: 'github', what: 'issues', label: 'bug' }, goal: 'Fix #{number}', values: { ticket: '#{number}' } };
+    // Who else: for GitHub only, in a word; shown with the way to start.
+    expect(cleanAutomation(queueInput({ ...github, authors: 'contributors' }), TEMPLATES)).toMatchObject({ spec: { authors: 'contributors' } });
+    const plain = cleanAutomation(queueInput({ ...github, authors: '' }), TEMPLATES);
+    expect('spec' in plain && 'authors' in plain.spec).toBe(false);
+    const queue = cleanAutomation(queueInput({ authors: 'anyone' }), TEMPLATES);
+    expect('spec' in queue && 'authors' in queue.spec).toBe(false);
+    expect(cleanAutomation(queueInput({ ...github, authors: 'everyone' }), TEMPLATES)).toEqual({ error: 'who starts a run by themselves: "contributors", "anyone", or nothing for the people of the repository' });
+    expect(triggerText({ kind: 'github', what: 'issues', label: 'bug', repo: 'acme/shop' }, 'contributors')).toBe('open issues of acme/shop labelled "bug", also from past contributors');
+    expect(triggerText(prs, 'anyone')).toBe('new pull requests, from anyone');
+    expect(triggerText({ kind: 'github', what: 'prs', label: 'review' })).toBe('pull requests labelled "review"');
+    // Owners, members and collaborators by default; past contributors and anyone only when chosen.
+    expect(['OWNER', 'MEMBER', 'COLLABORATOR', 'CONTRIBUTOR', 'FIRST_TIME_CONTRIBUTOR', 'FIRST_TIMER', 'MANNEQUIN', 'NONE'].filter((who) => authorAllowed(who))).toEqual(['OWNER', 'MEMBER', 'COLLABORATOR']);
+    expect(authorAllowed('CONTRIBUTOR', 'contributors')).toBe(true);
+    expect(authorAllowed('FIRST_TIME_CONTRIBUTOR', 'contributors')).toBe(false);
+    expect(authorAllowed('NONE', 'anyone')).toBe(true);
+    // Every new pull request: not in a public repository, nor when gh cannot tell; an internal one is like a private one.
+    expect(publicPrsError(prs, { ok: true, repo: 'acme/site', visibility: 'PUBLIC' })).toBe('acme/site is public: give it a label, so that only the pull requests you label go into the queue');
+    expect(publicPrsError(prs, { ok: true, repo: 'acme/site', visibility: 'PUBLIC' }, 'resume')).toBe('acme/site is public: Edit it in the app and give it a label, then resume');
+    expect(publicPrsError(prs, { ok: true, repo: 'acme/app', visibility: 'PRIVATE' })).toBeUndefined();
+    expect(publicPrsError(prs, { ok: true, repo: 'acme/app', visibility: 'INTERNAL' })).toBeUndefined();
+    const notLogged = publicPrsError(prs, { ok: false, error: 'gh is not logged in: run gh auth login in a terminal' });
+    expect(notLogged).toBe('Forchetta cannot tell whether the repository is public (gh is not logged in: run gh auth login in a terminal). Give it a label, or save again once gh works');
+    expect(publicPrsError({ ...prs, repo: 'acme/app' }, { ok: false, error: 'gh: Not Found' }, 'resume')).toBe('Forchetta cannot tell whether acme/app is public (gh: Not Found), so it stays paused. Resume it again once gh works');
+    expect(publicPrsError(prs, { ok: true, repo: 'acme/app' })).toBe('GitHub did not say whether acme/app is public. Give it a label, or save again once gh works');
+    // With a label, or not GitHub: nothing to say.
+    expect(publicPrsError({ kind: 'github', what: 'prs', label: 'review' }, { ok: true, repo: 'acme/site', visibility: 'PUBLIC' })).toBeUndefined();
+    expect(publicPrsError({ kind: 'queue' }, { ok: false, error: 'x' })).toBeUndefined();
+    expect(everyPullRequest(prs)).toBe(true);
+    expect(everyPullRequest({ kind: 'github', what: 'issues', label: 'bug' })).toBe(false);
   });
 });
 
