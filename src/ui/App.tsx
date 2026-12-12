@@ -23,7 +23,7 @@ import { NewTeamPanel } from './NewTeam.tsx';
 import { type NewKind, NewMenu, newKindOf } from './NewMenu.tsx';
 import { Studio } from './Studio.tsx';
 import { TeamPanel } from './TeamRequests.tsx';
-import { AutoPanel } from './Automations.tsx';
+import { AutoPanel, waitsForYou } from './Automations.tsx';
 import { ReopenNotice } from './Reopen.tsx';
 import { RestartNotice } from './Restarts.tsx';
 import type { AutomationView } from '../shared/automation.ts';
@@ -110,13 +110,17 @@ function savedView(): 'grid' | 'org' {
   }
 }
 
-/** The automations in a line, for the title of their button: at work, waiting, paused. */
+/** The automations in a line, for the title of their button: at work, paused, what waits for your approval. */
 function autoSummary(automations: readonly AutomationView[]): string {
   const running = automations.filter((auto) => auto.items.some((item) => item.status === 'running')).length;
   const paused = automations.filter((auto) => auto.paused).length;
-  const parts = [`${automations.length} in all`, running ? `${running} at work` : '', paused ? `${paused} paused` : ''].filter(Boolean);
+  const held = automations.reduce((sum, auto) => sum + auto.items.filter((item) => item.status === 'held').length, 0);
+  const parts = [`${automations.length} in all`, running ? `${running} at work` : '', paused ? `${paused} paused` : '', held ? waitsForYou(held) : ''].filter(Boolean);
   return parts.join(', ');
 }
+
+/** Something of the automations waits for you: one paused by Forchetta, or an item that waits for your approval. */
+const autoWaitsForYou = (automations: readonly AutomationView[]): boolean => automations.some((auto) => auto.paused?.by === 'forchetta' || auto.items.some((item) => item.status === 'held'));
 
 type PanelName = 'broadcast' | 'new' | 'team' | 'crew' | 'recall' | 'prompts' | 'settings' | 'auto' | 'shell' | 'scheduled';
 
@@ -434,7 +438,7 @@ export function App({ store }: { store: Store }) {
           {state.ready && state.automations.length > 0 && (
             <button
               type="button"
-              class={`broadcast-toggle${panel === 'auto' ? ' active' : ''}${state.automations.some((auto) => auto.paused?.by === 'forchetta') ? ' auto-attention' : ''}`}
+              class={`broadcast-toggle${panel === 'auto' ? ' active' : ''}${autoWaitsForYou(state.automations) ? ' auto-attention' : ''}`}
               title={`The teams that start by themselves: ${autoSummary(state.automations)}`}
               aria-pressed={panel === 'auto'}
               onClick={() => toggle('auto')}

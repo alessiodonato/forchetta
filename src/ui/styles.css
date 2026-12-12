@@ -5158,7 +5158,7 @@ header.top .view-switch button:not(.on):hover {
   color: var(--accent);
 }
 
-/* An automation paused by Forchetta, after a run that failed: its button in the top line says so. */
+/* An automation paused by Forchetta, or an item that waits for your approval: its button in the top line says so. */
 .broadcast-toggle.auto-attention {
   border-color: var(--accent);
   color: var(--accent);
@@ -5255,6 +5255,16 @@ header.top .view-switch button:not(.on):hover {
 
 .auto-item[data-status='failed'] .auto-mark {
   color: var(--red);
+}
+
+/* Waiting for your approval: amber, as anything that waits for you. */
+.auto-item[data-status='held'] {
+  border-left-color: var(--accent);
+}
+
+.auto-item[data-status='held'] .auto-mark,
+.auto-item-note.held {
+  color: var(--accent);
 }
 
 .auto-limit {

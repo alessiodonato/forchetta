@@ -842,7 +842,7 @@ export class Store {
   }
 
   /** pause, resume, add (items, a run now, GitHub now), cancel an item, stop the run, retry a run. */
-  autoAction(id: string, action: 'pause' | 'resume' | 'add' | 'cancel' | 'stop' | 'retry' | 'close', arg: { text?: string; itemId?: string } = {}): void {
+  autoAction(id: string, action: 'pause' | 'resume' | 'add' | 'cancel' | 'approve' | 'stop' | 'retry' | 'close', arg: { text?: string; itemId?: string } = {}): void {
     this.set({ autoEdit: { action, busy: true, id, at: Date.now() } });
     this.send({ type: 'autoAction', id, action, ...arg });
   }

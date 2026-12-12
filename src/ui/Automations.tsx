@@ -4,6 +4,7 @@ import {
   AUTO_MINUTES_DEFAULT,
   AUTO_MINUTES_MAX,
   AUTO_MINUTES_MIN,
+  type AutoAuthors,
   type AutoItem,
   type AutomationView,
   type AutoTrigger,
@@ -14,6 +15,7 @@ import {
 import { type CrewSummary, type CrewTemplate, paramsUsed, VALUE_MAX } from '../shared/crew.ts';
 import { MACHINE } from '../shared/machine.ts';
 import { crewUsage, usdText } from '../shared/present.ts';
+import { openLink } from './Artifacts.tsx';
 import { lastPart, recentFolders } from './NewSession.tsx';
 import { useReturnFocus } from './focus.ts';
 import { CHOOSE_FOLDER, keyText } from './platform.ts';
@@ -33,10 +35,22 @@ const DAYS: readonly { day: number; name: string }[] = [
   { day: 0, name: 'Sun' },
 ];
 
+/** "1 waits for your approval", "3 wait for your approval". */
+export const waitsForYou = (count: number): string => `${count} ${count === 1 ? 'waits' : 'wait'} for your approval`;
+
+/** Who starts a run by themselves on GitHub, as the form says it. */
+const AUTHORS: readonly { value: '' | AutoAuthors; text: string }[] = [
+  { value: '', text: 'its owners, members and collaborators' },
+  { value: 'contributors', text: 'also past contributors' },
+  { value: 'anyone', text: 'anyone' },
+];
+
 /** A glyph for the state of an automation, on its chip. */
 function stateMark(auto: AutomationView): { mark: string; title: string } {
   if (auto.items.some((item) => item.status === 'running')) return { mark: '▶', title: 'a run is at work' };
   if (auto.paused) return { mark: '‖', title: `paused: ${auto.paused.reason}` };
+  const held = auto.items.filter((item) => item.status === 'held').length;
+  if (held > 0) return { mark: '◆', title: waitsForYou(held) };
   if (auto.items.some((item) => item.status === 'waiting')) return { mark: '●', title: auto.wait ?? 'something waits in the queue' };
   return { mark: '', title: 'nothing to do now' };
 }
@@ -75,12 +89,14 @@ interface Draft {
   budget: string;
   maxMinutes: string;
   endSessions: boolean;
+  /** GitHub: who else starts a run by themselves; empty for the people of the repository only. */
+  authors: '' | AutoAuthors;
 }
 
 function draftOf(auto: AutomationView | undefined, templates: readonly CrewTemplate[], folder: string): Draft {
   if (!auto) {
     const first = templates.find((template) => template.lead.kind === 'claude');
-    return { name: '', template: first?.name ?? '', cwd: folder, kind: 'queue', days: [1, 2, 3, 4, 5], time: '09:00', what: 'issues', label: 'forchetta', repo: '', goal: '{item}', values: {}, budget: '10', maxMinutes: String(AUTO_MINUTES_DEFAULT), endSessions: true };
+    return { name: '', template: first?.name ?? '', cwd: folder, kind: 'queue', days: [1, 2, 3, 4, 5], time: '09:00', what: 'issues', label: 'forchetta', repo: '', goal: '{item}', values: {}, budget: '10', maxMinutes: String(AUTO_MINUTES_DEFAULT), endSessions: true, authors: '' };
   }
   const trigger = auto.trigger;
   return {
@@ -98,6 +114,7 @@ function draftOf(auto: AutomationView | undefined, templates: readonly CrewTempl
     budget: String(auto.budgetUsd),
     maxMinutes: String(auto.maxMinutes),
     endSessions: auto.endSessions,
+    authors: auto.authors ?? '',
   };
 }
 
@@ -153,6 +170,7 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
         budgetUsd: draft.budget,
         maxMinutes: draft.maxMinutes.trim() === '' ? undefined : Number(draft.maxMinutes),
         endSessions: draft.endSessions,
+        authors: draft.kind === 'github' ? draft.authors : '',
       },
       auto?.id,
     );
@@ -221,7 +239,7 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
             ? 'You add the items, one per line; they go one at a time.'
             : draft.kind === 'schedule'
               ? `If the ${MACHINE} sleeps then, the run starts once when it wakes.`
-              : 'Checked every 5 minutes with gh, as you; each issue or pull request once.'}
+              : 'Checked every 5 minutes with gh, as you; each issue or pull request once. Opened by someone else, or changed on GitHub before its run, it waits for your approval.'}
         </span>
       </div>
       {draft.kind === 'schedule' && (
@@ -264,10 +282,34 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
           </label>
         </div>
       )}
-      {draft.kind === 'github' && draft.what === 'prs' && !draft.label.trim() && (
+      {draft.kind === 'github' && (
         <div class="broadcast-row">
           <span class="broadcast-label" />
-          <span class="team-hint crew-stopped">Without a label, every new pull request starts a run, also one from someone you do not know: in a public repository, use a label.</span>
+          <label class="spawn-option" for="auto-authors">
+            starts by itself for
+          </label>
+          <select id="auto-authors" value={draft.authors} onChange={(event) => put({ authors: (event.target as HTMLSelectElement).value as Draft['authors'] })}>
+            {AUTHORS.map((one) => (
+              <option key={one.value} value={one.value}>
+                {one.text}
+              </option>
+            ))}
+          </select>
+          <span class="team-hint">{draft.authors === 'anyone' ? '' : 'the others wait for your approval'}</span>
+        </div>
+      )}
+      {draft.kind === 'github' && (draft.authors !== '' || (draft.what === 'prs' && !draft.label.trim())) && (
+        <div class="broadcast-row">
+          <span class="broadcast-label" />
+          <span class="team-hint crew-stopped">
+            {[
+              draft.what === 'prs' && !draft.label.trim() ? 'Without a label, every new pull request goes into the queue: not for a public repository.' : '',
+              draft.authors === 'contributors' ? 'A past contributor is anyone with one commit merged here.' : '',
+              draft.authors === 'anyone' ? 'An issue form or a workflow that adds the label lets anyone start a run.' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          </span>
         </div>
       )}
       <div class="broadcast-row top">
@@ -339,16 +381,20 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
 function ItemLine({ auto, item, crews, agents, store, onTeam }: { auto: AutomationView; item: AutoItem; crews: readonly CrewSummary[]; agents: ReadonlyMap<string, Agent>; store: Store; onTeam: (crewId: string) => void }) {
   const crew = item.crewId ? crews.find((one) => one.id === item.crewId) : undefined;
   const now = Date.now();
-  const mark = item.status === 'running' ? '▶' : item.status === 'done' ? '✓' : item.status === 'failed' ? '✗' : item.status === 'cancelled' ? '○' : '·';
+  const held = item.status === 'held';
+  const mark = item.status === 'running' ? '▶' : item.status === 'done' ? '✓' : item.status === 'failed' ? '✗' : item.status === 'cancelled' ? '○' : held ? '◆' : '·';
   const usd = item.status === 'running' ? (liveCost(crew, agents) ?? item.usd) : item.usd;
+  const read = held ? item.snapshot : undefined;
   const detail = [
     item.status === 'running' && item.startedAt ? `for ${minutes(now - item.startedAt - (item.approvalMs ?? 0))}` : '',
-    item.status !== 'waiting' && item.status !== 'running' && item.endedAt ? clock(item.endedAt) : '',
-    item.status !== 'waiting' && item.status !== 'running' && item.startedAt && item.endedAt ? minutes(item.endedAt - item.startedAt - (item.approvalMs ?? 0)) : '',
+    item.status !== 'waiting' && !held && item.status !== 'running' && item.endedAt ? clock(item.endedAt) : '',
+    item.status !== 'waiting' && !held && item.status !== 'running' && item.startedAt && item.endedAt ? minutes(item.endedAt - item.startedAt - (item.approvalMs ?? 0)) : '',
     usd ? `≈ ${usdText(usd)}${item.status === 'running' ? ` of ${usdText(auto.budgetUsd)}` : ''}` : '',
     item.status === 'waiting' ? `added ${clock(item.addedAt)}${item.source === 'github' ? ' from GitHub' : item.source === 'schedule' ? ' by the schedule' : ''}` : '',
+    // What you approve: the item as it was read then (for a pull request, its commit, as GitHub shows it).
+    read ? `read ${clock(read.at)}${read.head ? `, commit ${read.head.slice(0, 7)}` : ''}` : '',
   ].filter(Boolean);
-  const said = item.delivered?.where ?? item.note;
+  const said = held ? `waits for your approval: ${item.note ?? ''}` : (item.delivered?.where ?? item.note);
   // A run over whose sessions were kept (by choice, or because it failed), still open: they can end from here.
   const live = item.closing === 'kept' && item.status !== 'running' && item.status !== 'waiting' && !!crew && !crew.endedAt && (crew.recipients ?? []).some((recipient) => recipient.agentId && agents.get(recipient.agentId) && agents.get(recipient.agentId)!.state !== 'ended');
   return (
@@ -361,7 +407,7 @@ function ItemLine({ auto, item, crews, agents, store, onTeam }: { auto: Automati
           {item.label}
         </span>
         {detail.length > 0 && <span class="team-hint"> · {detail.join(' · ')}</span>}
-        {said && <span class={`auto-item-note${item.status === 'failed' ? ' error' : ''}`}>{said}</span>}
+        {said && <span class={`auto-item-note${item.status === 'failed' ? ' error' : held ? ' held' : ''}`}>{said}</span>}
         {item.closing === 'asked' && <span class="team-hint auto-item-note">its sessions are ending (/exit)</span>}
         {live && <span class="team-hint auto-item-note">{item.status === 'done' ? 'Its team goes on: write to it from its panel.' : 'Nothing more goes to its sessions: they stay for you to look at.'}</span>}
       </span>
@@ -375,7 +421,21 @@ function ItemLine({ auto, item, crews, agents, store, onTeam }: { auto: Automati
           team
         </button>
       )}
-      {item.status === 'waiting' && (
+      {held && item.fields.url && (
+        <button type="button" class="quiet" title={item.fields.url} onClick={() => openLink(item.fields.url!)}>
+          on GitHub
+        </button>
+      )}
+      {held && (
+        <button
+          type="button"
+          title={`A run starts on ${item.label.split(' ')[0]} as it was${read ? ` at ${clock(read.at)}` : ''}; if it changes on GitHub first, it waits for you again`}
+          onClick={() => store.autoAction(auto.id, 'approve', { itemId: item.id })}
+        >
+          Approve
+        </button>
+      )}
+      {(item.status === 'waiting' || held) && (
         <button type="button" class="quiet" aria-label={`Take ${item.label} out of the queue`} title="Take it out of the queue" onClick={() => store.autoAction(auto.id, 'cancel', { itemId: item.id })}>
           ×
         </button>
@@ -397,7 +457,9 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
   const agentMap = store.state.agents;
   const running = auto.items.find((item) => item.status === 'running');
   const waiting = auto.items.filter((item) => item.status === 'waiting');
-  const over = auto.items.filter((item) => item.status !== 'waiting' && item.status !== 'running').reverse();
+  // In the queue too, after those that wait their turn: not runs that ended.
+  const held = auto.items.filter((item) => item.status === 'held');
+  const over = auto.items.filter((item) => item.status !== 'waiting' && item.status !== 'held' && item.status !== 'running').reverse();
   const added = edit?.action === 'add' && !edit.busy && edit.id === auto.id && edit.ok ? edit.added : undefined;
   useEffect(() => {
     if (added) setItems('');
@@ -410,7 +472,7 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
       <div class="broadcast-row">
         <span class="broadcast-label">Runs</span>
         <span class="auto-summary">
-          <strong>{auto.template}</strong> in <span class="mono" title={auto.cwd}>{lastPart(auto.cwd)}</span> · {triggerText(auto.trigger)}
+          <strong>{auto.template}</strong> in <span class="mono" title={auto.cwd}>{lastPart(auto.cwd)}</span> · {triggerText(auto.trigger, auto.authors)}
           {auto.poll?.repo ? ` · ${auto.poll.repo}` : ''}
         </span>
         <span class="team-hint">
@@ -428,7 +490,9 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
                 ? `Next: ${waiting[0]?.label ?? ''} · ${auto.wait}`
                 : waiting.length > 0
                   ? `Next: ${waiting[0]!.label}, in a moment`
-                  : auto.nextAt
+                  : held.length > 0
+                    ? `${waitsForYou(held.length)}: see below.`
+                    : auto.nextAt
                     ? `Next run ${clock(auto.nextAt)}`
                     : auto.trigger.kind === 'queue'
                       ? 'The queue is empty: add items below.'
@@ -533,10 +597,10 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
         </div>
       )}
       {error && <p class="broadcast-note error auto-error">{error}</p>}
-      {(running || waiting.length > 0 || over.length > 0) && (
+      {(running || waiting.length > 0 || held.length > 0 || over.length > 0) && (
         <ol class="auto-list" aria-label="Runs: the one at work, the queue, the last ones">
           {running && <ItemLine auto={auto} item={running} crews={store.state.crews} agents={agentMap} store={store} onTeam={onTeam} />}
-          {waiting.map((item) => (
+          {[...waiting, ...held].map((item) => (
             <ItemLine key={item.id} auto={auto} item={item} crews={store.state.crews} agents={agentMap} store={store} onTeam={onTeam} />
           ))}
           {over.map((item) => (
