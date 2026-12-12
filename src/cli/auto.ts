@@ -72,7 +72,8 @@ async function changeAuto(action: 'add' | 'pause' | 'resume', args: readonly str
   if (!name) throw new UserError('say which automation', 'see `forchetta auto ls`');
   if (action !== 'add' && items.length > 0) throw new UserError(`auto ${action} takes one automation: put its name in quotes`);
   const info = await daemon();
-  const answer = await apiAnswer<{ ok: true; name: string; kind: AutoLine['kind']; added?: number } | { ok: false; error: string }>(info, 'POST', `/api/auto/${action}`, { name, items });
+  // Resuming an automation on every new pull request waits for gh to read the repository (30 s at most).
+  const answer = await apiAnswer<{ ok: true; name: string; kind: AutoLine['kind']; added?: number } | { ok: false; error: string }>(info, 'POST', `/api/auto/${action}`, { name, items }, action === 'resume' ? 35_000 : undefined);
   if (!answer.ok) throw new UserError(answer.error, /no automation/.test(answer.error) ? 'see `forchetta auto ls`' : undefined);
   const s = io.style;
   const text =

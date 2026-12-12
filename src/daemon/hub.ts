@@ -250,7 +250,8 @@ export interface HubOptions {
   /** A Promise when gh has to read the repository first (every new pull request). */
   onSaveAutomation?: (automation: unknown, id?: string) => { ok: boolean; id?: string; error?: string } | Promise<{ ok: boolean; id?: string; error?: string }>;
   onDeleteAutomation?: (id: string) => { ok: boolean; error?: string };
-  onAutoAction?: (id: string, action: string, arg: { text?: string; itemId?: string }) => { ok: boolean; error?: string; added?: number };
+  /** A Promise when gh has to read the repository first (resume, on every new pull request). */
+  onAutoAction?: (id: string, action: string, arg: { text?: string; itemId?: string }) => { ok: boolean; error?: string; added?: number } | Promise<{ ok: boolean; error?: string; added?: number }>;
   /** The whole thread of a team. */
   crewThread?: (crewId: string) => CrewRequest[] | undefined;
   /** The verdicts of the reviewers of a team, with its thread. */
@@ -467,11 +468,18 @@ export class Hub {
           const result = this.options.onDeleteAutomation(message.id);
           this.send(ws, { type: 'autoEdited', now: Date.now(), action: 'delete', id: message.id, ...result });
         } else if (message.type === 'autoAction' && typeof message.id === 'string' && typeof message.action === 'string' && this.options.onAutoAction) {
-          const result = this.options.onAutoAction(message.id, message.action, {
+          const act = this.options.onAutoAction;
+          const { id, action } = message;
+          const arg = {
             ...(typeof message.text === 'string' ? { text: message.text.slice(0, 200_000) } : {}),
             ...(typeof message.itemId === 'string' ? { itemId: message.itemId } : {}),
-          });
-          this.send(ws, { type: 'autoEdited', now: Date.now(), action: message.action, id: message.id, ...result });
+          };
+          void Promise.resolve()
+            .then(() => act(id, action, arg))
+            .then(
+              (result) => this.send(ws, { type: 'autoEdited', now: Date.now(), action, id, ...result }),
+              (error: unknown) => this.send(ws, { type: 'autoEdited', now: Date.now(), action, id, ok: false, error: String(error) }),
+            );
         } else if (message.type === 'crewRequest' && typeof message.crewId === 'string' && typeof message.text === 'string' && this.options.onCrewRequest) {
           const to = Array.isArray(message.to) ? message.to.filter((name): name is string => typeof name === 'string') : [];
           const result = this.options.onCrewRequest(message.crewId, to, message.text);

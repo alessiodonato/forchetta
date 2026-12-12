@@ -67,9 +67,12 @@ export interface CliApiDeps {
   automations?: {
     views(): AutomationView[];
     find(key: string): Automation | undefined;
-    act(id: string, action: 'add' | 'pause' | 'resume', arg?: { text?: string }): { ok: true; added?: number } | { ok: false; error: string };
+    /** A Promise when gh reads the repository first: resume, on every new pull request. */
+    act(id: string, action: 'add' | 'pause' | 'resume', arg?: { text?: string }): AutoResult | Promise<AutoResult>;
   };
 }
+
+type AutoResult = { ok: true; added?: number } | { ok: false; error: string };
 
 /** The line of `forchetta auto ls` for an automation. */
 export interface AutoLine {
@@ -233,7 +236,7 @@ export function cliApi(deps: CliApiDeps): (method: string, path: string, query: 
       const auto = automations.find(typeof input.name === 'string' ? input.name : '');
       if (!auto) return fail('no automation is called so: see `forchetta auto ls`', 404);
       const items = Array.isArray(input.items) ? input.items.filter((item): item is string => typeof item === 'string') : [];
-      const result = automations.act(auto.id, action, action === 'add' ? { text: items.join('\n') } : undefined);
+      const result = await automations.act(auto.id, action, action === 'add' ? { text: items.join('\n') } : undefined);
       if (!result.ok) return fail(result.error);
       return ok({ name: auto.name, kind: auto.trigger.kind, ...(result.added !== undefined ? { added: result.added } : {}) });
     }

@@ -94,6 +94,11 @@ interface AutomationsFile {
 
 const usdText = (usd: number): string => `$${usd.toFixed(2)}`;
 
+/** What a look at GitHub is for: the way to start, and the folder (its repository, when none is written). */
+function startKey(auto: Pick<Automation, 'trigger' | 'cwd'>): string {
+  return `${JSON.stringify(auto.trigger)}\n${auto.cwd}`;
+}
+
 /** An item of the queue, from its fields. */
 function newItem(source: AutoItem['source'], fields: Record<string, string>, now: number, number?: number): AutoItem {
   return { id: randomUUID(), label: itemLabel(source, fields), fields, source, status: 'waiting', addedAt: now, ...(number !== undefined ? { number } : {}) };
@@ -107,8 +112,15 @@ export class Automations {
   private readonly polling = new Set<string>();
   /** When a run started to wait for your approval, by item: that time does not count against its length. */
   private readonly approvalSince = new Map<string, number>();
+  /**
+   * The automations on every new pull request whose repository the last look, since this daemon started, saw not
+   * public. The others start nothing: after an update, one saved before waits for gh to say, and pauses if public.
+   */
+  private readonly notPublic = new Set<string>();
+  private readonly bornAt: number;
 
   constructor(private readonly deps: AutomationsDeps) {
+    this.bornAt = this.now();
     if (!deps.file) return;
     const raw = readDataJson(deps.file, 'automations', deps.log) as Partial<AutomationsFile> | undefined;
     if (raw && Array.isArray(raw.automations)) {
@@ -200,6 +212,8 @@ export class Automations {
       Object.assign(old, spec);
       if (!spec.values) delete old.values;
       if (!sameStart) {
+        // Maybe another repository: whether it is public is read again before anything starts.
+        this.notPublic.delete(old.id);
         // Another way to start counts from now: the times already past and the numbers of another list do not.
         old.since = now;
         delete old.seen;
@@ -231,6 +245,7 @@ export class Automations {
     if (auto.items.some((item) => item.status === 'running')) return { ok: false, error: 'a run is at work: stop it first' };
     for (const item of auto.items) if (item.crewId && this.deps.crews.get(item.crewId)?.endedAt) this.deps.crews.archive(item.crewId);
     this.automations = this.automations.filter((candidate) => candidate !== auto);
+    this.notPublic.delete(auto.id);
     this.deps.log(`automation "${auto.name}" deleted`);
     this.changed();
     return { ok: true };
@@ -241,7 +256,7 @@ export class Automations {
    * item that waits; stop the run at work (and pause); retry a run that failed or was stopped; close: end the sessions
    * of a run that is over and kept them.
    */
-  act(id: string, action: AutoAction, arg?: { text?: string; itemId?: string }): Result<{ added?: number }> {
+  act(id: string, action: AutoAction, arg?: { text?: string; itemId?: string }): Result<{ added?: number }> | Promise<Result<{ added?: number }>> {
     const auto = this.get(id);
     if (!auto) return { ok: false, error: 'this automation is gone' };
     const now = this.now();
@@ -252,6 +267,7 @@ export class Automations {
         break;
       case 'resume':
         if (!auto.paused) return { ok: true };
+        if (auto.trigger.kind === 'github' && everyPullRequest(auto.trigger) && this.deps.githubRepo) return this.resumeEveryPr(auto, auto.trigger);
         delete auto.paused;
         // The times that passed while it was paused do not start now.
         if (auto.trigger.kind === 'schedule') auto.lastSlot = lastSlot(auto.trigger, now) ?? auto.lastSlot;
@@ -312,6 +328,41 @@ export class Automations {
     return { ok: true };
   }
 
+  /**
+   * Resuming an automation on every new pull request: gh reads first whether its repository is public. Public, or
+   * gh that cannot tell: it stays paused, and you are told why. Not public: it goes on, and looks at GitHub now.
+   */
+  private async resumeEveryPr(auto: Automation, trigger: Extract<Automation['trigger'], { kind: 'github' }>): Promise<Result> {
+    if (!this.deps.isFolder(auto.cwd)) return { ok: false, error: `the folder ${auto.cwd} does not exist` };
+    const before = startKey(auto);
+    let read: RepoRead;
+    try {
+      read = await this.deps.githubRepo!(auto.cwd, trigger.repo);
+    } catch (error) {
+      read = { ok: false, error: String(error) };
+    }
+    if (!this.automations.includes(auto)) return { ok: false, error: 'this automation is gone' };
+    if (startKey(auto) !== before) return { ok: false, error: 'it changed while gh looked: resume it again' };
+    if (!auto.paused) return { ok: true };
+    const refused = publicPrsError(auto.trigger, read, 'resume');
+    if (refused) return { ok: false, error: refused };
+    delete auto.paused;
+    this.notPublic.add(auto.id);
+    this.deps.log(`automation "${auto.name}" resumed`);
+    this.poll(auto, this.now(), true);
+    this.changed();
+    void this.tick();
+    return { ok: true };
+  }
+
+  /** Paused by Forchetta: its repository is public, and anyone's new pull request would go into its queue. */
+  private pausePublic(auto: Automation, repo: string, now: number): void {
+    const reason = `${repo} is public: without a label, anyone's new pull request would go into the queue. Edit it in the app and give it a label, then resume`;
+    auto.paused = { at: now, by: 'forchetta', reason };
+    this.deps.log(`automation "${auto.name}" paused: ${repo} is public`, 'warn');
+    this.deps.notify({ agentId: auto.id, title: `${auto.name} is paused`, body: `${reason}.` });
+  }
+
   /** Every few seconds: the runs at work and those that ended, what the schedules and GitHub add, the next runs. */
   tick(): Promise<void> {
     if (this.ticking) {
@@ -351,6 +402,11 @@ export class Automations {
   /** Why the next item of an automation does not start yet; undefined when it can. */
   private waitReason(auto: Automation, now: number): string | undefined {
     if (!auto.items.some((item) => item.status === 'waiting')) return undefined;
+    // Every new pull request: nothing starts until gh said, since this daemon started, that the repository is not public.
+    if (this.deps.github && auto.trigger.kind === 'github' && everyPullRequest(auto.trigger) && !this.notPublic.has(auto.id)) {
+      const repo = auto.trigger.repo ?? auto.poll?.repo ?? 'the repository';
+      return `waits to know whether ${repo} is public${auto.poll?.error ? ` (${auto.poll.error})` : ''}`;
+    }
     for (const other of this.automations) {
       if (other.cwd !== auto.cwd) continue;
       for (const item of other.items) {
@@ -388,7 +444,9 @@ export class Automations {
   /** GitHub, every few minutes (or now, `force`): what is new goes into the queue, each number once. */
   private poll(auto: Automation, now: number, force: boolean): void {
     if (auto.trigger.kind !== 'github' || this.polling.has(auto.id)) return;
-    if (!force && auto.poll && now - auto.poll.at < GITHUB_EVERY_MS) return;
+    // Every new pull request, last looked at before this daemon started: now, for nothing starts until it is known.
+    const unknown = everyPullRequest(auto.trigger) && !this.notPublic.has(auto.id) && (auto.poll?.at ?? 0) < this.bornAt;
+    if (!force && !unknown && auto.poll && now - auto.poll.at < GITHUB_EVERY_MS) return;
     const github = this.deps.github;
     if (!github) {
       if (!auto.poll?.error) {
@@ -397,24 +455,43 @@ export class Automations {
       }
       return;
     }
-    const trigger = auto.trigger;
+    const start = startKey(auto);
     this.polling.add(auto.id);
-    void github(auto.cwd, trigger)
-      .then((result) => this.polled(auto.id, JSON.stringify(trigger), result))
-      .catch((error: unknown) => this.polled(auto.id, JSON.stringify(trigger), { ok: false, error: String(error) }))
+    void github(auto.cwd, auto.trigger)
+      .then((result) => this.polled(auto.id, start, result))
+      .catch((error: unknown) => this.polled(auto.id, start, { ok: false, error: String(error) }))
       .finally(() => this.polling.delete(auto.id));
   }
 
-  private polled(id: string, trigger: string, result: GithubResult): void {
+  private polled(id: string, start: string, result: GithubResult): void {
     const auto = this.get(id);
     // Changed or paused while gh ran: this answer is for another list, or for later.
-    if (!auto || auto.trigger.kind !== 'github' || JSON.stringify(auto.trigger) !== trigger || auto.paused) return;
+    if (!auto || auto.trigger.kind !== 'github' || startKey(auto) !== start || auto.paused) return;
     const now = this.now();
+    const every = everyPullRequest(auto.trigger);
     if (!result.ok) {
+      // Not known now whether it is public: nothing starts until a look says.
+      if (every) this.notPublic.delete(auto.id);
       if (auto.poll?.error !== result.error) this.deps.log(`automation "${auto.name}": ${result.error}`, 'warn');
       auto.poll = { at: now, error: result.error };
       this.changed();
       return;
+    }
+    if (every) {
+      if (result.visibility === 'PUBLIC') {
+        this.notPublic.delete(auto.id);
+        auto.poll = { at: now, repo: result.repo };
+        this.pausePublic(auto, result.repo, now);
+        this.changed();
+        return;
+      }
+      if (result.visibility !== 'PRIVATE' && result.visibility !== 'INTERNAL') {
+        this.notPublic.delete(auto.id);
+        auto.poll = { at: now, repo: result.repo, error: `GitHub did not say whether ${result.repo} is public` };
+        this.changed();
+        return;
+      }
+      this.notPublic.add(auto.id);
     }
     auto.poll = { at: now, repo: result.repo };
     const seen = new Set(auto.seen ?? []);

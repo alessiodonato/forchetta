@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { renderAutos } from '../src/cli/auto.ts';
@@ -295,6 +295,19 @@ function world(options: { templates?: CrewTemplate[]; file?: string; github?: Au
   };
 }
 
+/** The routes of `forchetta auto` and `forchetta team` on a world. */
+const cliOf = (w: ReturnType<typeof world>) =>
+  cliApi({
+    crews: { list: () => w.crews.list(), get: (crewId) => w.crews.get(crewId), create: async () => ({ ok: false, error: 'no' }), request: () => ({ ok: false, error: 'no' }), reviewsOf: () => [] },
+    templates: { list: () => TEMPLATES },
+    agent: (agentId) => w.agents.get(agentId),
+    importTeam: async () => ({ ok: false, error: 'no' }),
+    folderOf: (path) => path,
+    withRepoRules: (spec) => spec,
+    log: () => {},
+    automations: w.automations,
+  });
+
 const saved = async (w: ReturnType<typeof world>, input: Record<string, unknown> = queueInput()): Promise<string> => {
   const result = await w.automations.save(input);
   if (!result.ok) throw new Error(result.error);
@@ -584,10 +597,11 @@ describe('the runs of an automation', () => {
     expect(auto.poll).toMatchObject({ error: 'gh is not logged in: run gh auth login in a terminal' });
     expect(auto.paused).toBeUndefined();
 
-    // Pull requests without a label: only those opened since the automation was saved.
+    // Pull requests without a label: only those opened since the automation was saved (of a repository gh says is
+    // not public, as githubItems says for them).
     const prs = world({
       templates: [numbered],
-      github: async () => ({ ok: true, repo: 'acme/shop', items: [{ number: 3, title: 'Old', url: 'u3', branch: 'old', createdAt: 0 }, { number: 4, title: 'New', url: 'u4', branch: 'feat', createdAt: Number.MAX_SAFE_INTEGER }] }),
+      github: async () => ({ ok: true, repo: 'acme/shop', visibility: 'PRIVATE', items: [{ number: 3, title: 'Old', url: 'u3', branch: 'old', createdAt: 0 }, { number: 4, title: 'New', url: 'u4', branch: 'feat', createdAt: Number.MAX_SAFE_INTEGER }] }),
     });
     const reviews = await saved(prs, queueInput({ name: 'reviews', template: 'issues', values: {}, trigger: { kind: 'github', what: 'prs' }, goal: 'Review #{number} on {branch}' }));
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -674,6 +688,108 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(gh.calls).toHaveLength(calls);
     // The demo has no gh: saved as before.
     expect(await world().automations.save(everyPr())).toMatchObject({ ok: true });
+  });
+
+  /** A file of var/ from before: an automation on every new pull request, #4 in its queue, a look a minute ago. */
+  const legacyFile = (name: string): { file: string; id: string } => {
+    const at = new Date(2026, 10, 23, 8, 0).getTime();
+    const id = randomUUID();
+    const automation = {
+      ...(cleanAutomation(everyPr(), TEMPLATES) as { spec: object }).spec,
+      id,
+      createdAt: at - 86_400_000,
+      since: at - 86_400_000,
+      seen: [4],
+      poll: { at: at - 60_000, repo: 'acme/shop' },
+      items: [{ id: randomUUID(), label: '#4 New checkout', fields: { number: '4', title: 'New checkout', url: 'https://github.com/acme/shop/pull/4', branch: 'feat/checkout' }, source: 'github', status: 'waiting', addedAt: at - 120_000, number: 4 }],
+    };
+    const file = join(temp.dir, name);
+    writeFileSync(file, JSON.stringify({ version: 1, automations: [automation] }));
+    return { file, id };
+  };
+
+  it('saved before on every new pull request: nothing starts until gh says; a public repository pauses it, with a notice', async () => {
+    const { file, id } = legacyFile('every-public.json');
+    const gh = fakeGh();
+    gh.repo.visibility = 'PUBLIC';
+    const view = held();
+    gh.hold.view = view.promise;
+    const w = world({ gh, file });
+    await w.automations.tick();
+    // Before gh answers: nothing starts, and the panel says why. The last look is from before this daemon: one now.
+    expect(w.automations.get(id)!.items[0]!.status).toBe('waiting');
+    expect(w.crews.list()).toEqual([]);
+    expect(w.automations.views()[0]!.wait).toBe('waits to know whether acme/shop is public');
+    expect(gh.calls).toEqual([['repo', 'view', '--json', 'nameWithOwner,visibility,url']]);
+    view.release();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const auto = w.automations.get(id)!;
+    const reason = "acme/shop is public: without a label, anyone's new pull request would go into the queue. Edit it in the app and give it a label, then resume";
+    expect(auto.paused).toEqual({ at: w.clock.now, by: 'forchetta', reason });
+    expect(w.notices).toEqual([{ agentId: id, title: 'reviews is paused', body: `${reason}.` }]);
+    // No team, nothing listed, the queue and the numbers taken as they were; kept so in the file.
+    await w.automations.tick();
+    expect(w.crews.list()).toEqual([]);
+    expect(gh.calls.filter((args) => args[1] === 'list')).toEqual([]);
+    expect(auto.items.map((item) => item.status)).toEqual(['waiting']);
+    expect(auto.seen).toEqual([4]);
+    expect(JSON.parse(readFileSync(file, 'utf8')).automations[0].paused).toMatchObject({ by: 'forchetta', reason });
+
+    // The same in a private repository: the item in the queue starts once gh said so.
+    const other = legacyFile('every-private.json');
+    const v = world({ gh: fakeGh(), file: other.file });
+    await v.automations.tick();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await v.automations.tick();
+    expect(v.runOf(other.id)).toMatchObject({ label: '#4 New checkout' });
+  });
+
+  it('every new pull request: gh failing closes the gate, with no pause, until a look says it is not public', async () => {
+    const { file, id } = legacyFile('every-failing.json');
+    const gh = fakeGh();
+    gh.repo.fail = 'gh: Bad credentials (HTTP 401)';
+    const w = world({ gh, file });
+    await w.automations.tick();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await w.automations.tick();
+    expect(w.automations.get(id)!.paused).toBeUndefined();
+    expect(w.crews.list()).toEqual([]);
+    expect(w.automations.views()[0]!.wait).toBe('waits to know whether the repository is public (gh: Bad credentials (HTTP 401))');
+    // gh works again: the next look, five minutes later, opens it.
+    gh.repo.fail = '';
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await w.automations.tick();
+    expect(w.runOf(id)).toMatchObject({ label: '#4 New checkout' });
+  });
+
+  it('resume, on every new pull request: refused while the repository is public or gh cannot tell, also from the CLI', async () => {
+    const gh = fakeGh();
+    const w = world({ gh });
+    const id = await saved(w, everyPr());
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    // It turns public: the next look pauses it.
+    gh.repo.visibility = 'PUBLIC';
+    w.clock.now += 5 * 60_000;
+    await w.automations.tick();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(w.automations.get(id)!.paused?.by).toBe('forchetta');
+    expect(w.notices).toHaveLength(1);
+    const handle = cliOf(w);
+    expect(await w.automations.act(id, 'resume')).toEqual({ ok: false, error: 'acme/shop is public: Edit it in the app and give it a label, then resume' });
+    expect(await handle('POST', '/api/auto/resume', new URLSearchParams(), { name: 'reviews' })).toMatchObject({ status: 400, body: { ok: false, error: 'acme/shop is public: Edit it in the app and give it a label, then resume' } });
+    gh.repo.fail = 'error connecting to api.github.com';
+    expect(await w.automations.act(id, 'resume')).toEqual({ ok: false, error: 'Forchetta cannot tell whether the repository is public (gh: error connecting to api.github.com), so it stays paused. Resume it again once gh works' });
+    expect(w.automations.get(id)!.paused?.by).toBe('forchetta');
+    expect(w.notices).toHaveLength(1);
+    // Private again: it goes on, and looks at GitHub at once.
+    gh.repo.fail = '';
+    gh.repo.visibility = 'PRIVATE';
+    const views = gh.calls.filter((args) => args[0] === 'repo').length;
+    expect(await handle('POST', '/api/auto/resume', new URLSearchParams(), { name: 'reviews' })).toMatchObject({ status: 200 });
+    expect(w.automations.get(id)!.paused).toBeUndefined();
+    expect(gh.calls.filter((args) => args[0] === 'repo')).toHaveLength(views + 2);
   });
 
   it('saving waits for gh: what changed meanwhile counts', async () => {
