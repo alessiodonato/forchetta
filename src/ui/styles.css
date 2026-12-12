@@ -5154,6 +5154,7 @@ header.top .view-switch button:not(.on):hover {
 }
 
 .auto-panel .chip.paused .auto-chip-mark,
+.auto-panel .auto-chip-mark.held,
 .auto-status.paused {
   color: var(--accent);
 }

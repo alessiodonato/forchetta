@@ -4,6 +4,7 @@ import {
   AUTO_MINUTES_DEFAULT,
   AUTO_MINUTES_MAX,
   AUTO_MINUTES_MIN,
+  AUTO_QUEUE_MAX,
   type AutoAuthors,
   type AutoItem,
   type AutomationView,
@@ -34,6 +35,9 @@ const DAYS: readonly { day: number; name: string }[] = [
   { day: 6, name: 'Sat' },
   { day: 0, name: 'Sun' },
 ];
+
+/** What a screen reader hears on the buttons of an item that waits for your approval: the item they act on. */
+export const heldNames = (item: Pick<AutoItem, 'label'>): { approve: string; open: string } => ({ approve: `Approve ${item.label}`, open: `Open ${item.label} on GitHub` });
 
 /** "1 waits for your approval", "3 wait for your approval". */
 export const waitsForYou = (count: number): string => `${count} ${count === 1 ? 'waits' : 'wait'} for your approval`;
@@ -239,7 +243,7 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
             ? 'You add the items, one per line; they go one at a time.'
             : draft.kind === 'schedule'
               ? `If the ${MACHINE} sleeps then, the run starts once when it wakes.`
-              : 'Checked every 5 minutes with gh, as you; each issue or pull request once. Opened by someone else, or changed on GitHub before its run, it waits for your approval.'}
+              : 'Checked every 5 minutes with gh, as you; each issue or pull request once. If it changes on GitHub before its run, it waits for your approval.'}
         </span>
       </div>
       {draft.kind === 'schedule' && (
@@ -370,7 +374,8 @@ function AutoForm({ auto, agents, store, onDone }: { auto?: AutomationView; agen
         <button type="button" class="primary" disabled={busy || !draft.name.trim() || !draft.template || !draft.cwd.trim()} onClick={save}>
           {busy ? 'Saving…' : auto ? 'Save' : 'Create'}
         </button>
-        <button type="button" class="quiet" onClick={() => onDone(auto?.id)}>
+        {/* While it saves (gh may read the repository first): the answer comes here, kept or refused. */}
+        <button type="button" class="quiet" disabled={busy} onClick={() => onDone(auto?.id)}>
           Cancel
         </button>
       </div>
@@ -422,13 +427,14 @@ function ItemLine({ auto, item, crews, agents, store, onTeam }: { auto: Automati
         </button>
       )}
       {held && item.fields.url && (
-        <button type="button" class="quiet" title={item.fields.url} onClick={() => openLink(item.fields.url!)}>
+        <button type="button" class="quiet" aria-label={heldNames(item).open} title={item.fields.url} onClick={() => openLink(item.fields.url!)}>
           on GitHub
         </button>
       )}
       {held && (
         <button
           type="button"
+          aria-label={heldNames(item).approve}
           title={`A run starts on ${item.label.split(' ')[0]} as it was${read ? ` at ${clock(read.at)}` : ''}; if it changes on GitHub first, it waits for you again`}
           onClick={() => store.autoAction(auto.id, 'approve', { itemId: item.id })}
         >
@@ -491,7 +497,7 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
                 : waiting.length > 0
                   ? `Next: ${waiting[0]!.label}, in a moment`
                   : held.length > 0
-                    ? `${waitsForYou(held.length)}: see below.`
+                    ? `${waitsForYou(held.length)}: see below.${held.length >= AUTO_QUEUE_MAX ? ` While they are ${AUTO_QUEUE_MAX}, a new one opened by someone else is left out for good.` : ''}`
                     : auto.nextAt
                     ? `Next run ${clock(auto.nextAt)}`
                     : auto.trigger.kind === 'queue'
@@ -504,7 +510,7 @@ function AutoView({ auto, agents, store, onEdit, onTeam }: { auto: AutomationVie
                             : 'Looking at GitHub…'
                         : 'Nothing to do now.'}
         </span>
-        {auto.trigger.kind === 'github' && auto.poll?.error && (auto.paused || running || waiting.length > 0) && <span class="auto-item-note error">GitHub: {auto.poll.error}</span>}
+        {auto.trigger.kind === 'github' && auto.poll?.error && (auto.paused || running || waiting.length > 0 || held.length > 0) && <span class="auto-item-note error">GitHub: {auto.poll.error}</span>}
       </div>
       <div class="broadcast-row">
         <span class="broadcast-label" />
@@ -646,7 +652,7 @@ export function AutoPanel({ agents, store, onClose, onTeam, startNew = false }: 
                 setEditing(undefined);
               }}
             >
-              {state.mark ? <span class="auto-chip-mark">{state.mark} </span> : null}
+              {state.mark ? <span class={`auto-chip-mark${state.mark === '◆' ? ' held' : ''}`}>{state.mark} </span> : null}
               {one.name}
             </button>
           );

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { newAgent } from '../src/daemon/state.ts';
 import type { Agent } from '../src/shared/agent.ts';
 import { announcements, boxLabel, waitSentence } from '../src/ui/announce.ts';
+import { heldNames } from '../src/ui/Automations.tsx';
 import { permissionTarget } from '../src/ui/Permission.tsx';
 import { TERMINAL_THEME, TERMINAL_THEME_LIGHT, extendedAnsi, terminalTheme, tint } from '../src/ui/terminal-theme.ts';
 import { parseTheme, resolveTheme } from '../src/ui/theme.ts';
@@ -44,6 +45,10 @@ describe('what a screen reader is told', () => {
     expect(boxLabel(outside, '', false)).toBe('shop, working (read only)');
     shop.permission = { ticket: 't', tool: 'Bash', detail: 'npm test', since: 1, until: 2 };
     expect(permissionTarget(shop)).toBe('Bash for shop');
+  });
+
+  it('names the item on Approve and on its link, for an item of an automation that waits for your approval', () => {
+    expect(heldNames({ label: '#8 Checkout fails on Safari' })).toEqual({ approve: 'Approve #8 Checkout fails on Safari', open: 'Open #8 Checkout fails on Safari on GitHub' });
   });
 });
 
