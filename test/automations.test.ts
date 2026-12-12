@@ -6,7 +6,7 @@ import { renderAutos } from '../src/cli/auto.ts';
 import { autoLine, cliApi } from '../src/daemon/cli-api.ts';
 import { Automations, type AutomationsDeps } from '../src/daemon/automations.ts';
 import { Crews } from '../src/daemon/crews.ts';
-import { githubItems, parseItems } from '../src/daemon/github.ts';
+import { githubItem, githubItems, itemPlace, parseItems, repoView } from '../src/daemon/github.ts';
 import { keepsWorktree } from '../src/daemon/screen.ts';
 import type { Agent, QueuedCommand, UsageLimits } from '../src/shared/agent.ts';
 import {
@@ -613,24 +613,125 @@ describe('forchetta auto', () => {
   });
 });
 
+/** What `gh repo view --json nameWithOwner,visibility,url` prints. */
+const repoJson = (visibility: string | undefined, url = 'https://github.com/acme/shop', name = 'acme/shop'): string => JSON.stringify({ nameWithOwner: name, url, ...(visibility ? { visibility } : {}) });
+
+/** An issue or a pull request as the REST API gives it (repos/…/pulls/<n> or …/issues/<n>), with what changes in a test. */
+function restJson(patch: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    number: 4,
+    title: 'New checkout',
+    body: 'It adds a page.',
+    html_url: 'https://github.com/acme/shop/pull/4',
+    state: 'open',
+    user: { login: 'mia', type: 'User' },
+    author_association: 'MEMBER',
+    labels: [{ name: 'Forchetta', color: 'ededed' }],
+    head: { sha: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', ref: 'feat/checkout' },
+    ...patch,
+  };
+}
+
 describe('GitHub with gh', () => {
-  it('reads the repository of the folder, then the issues with the label; says what gh says', async () => {
+  it('reads the repository of the folder, then the issues with the label on its host; says what gh says', async () => {
     const calls: string[][] = [];
     const run = async (args: string[]) => {
       calls.push(args);
-      if (args[0] === 'repo') return { code: 0, stdout: 'acme/shop\n', stderr: '' };
+      if (args[0] === 'repo') return { code: 0, stdout: repoJson('PRIVATE'), stderr: '' };
       return { code: 0, stdout: JSON.stringify([{ number: 9, title: 'b', url: 'u9', createdAt: '2026-11-20T10:00:00Z' }, { number: 7, title: 'a  title', url: 'u7' }, { number: 'x' }]), stderr: '' };
     };
     const found = await githubItems(run, '/Users/you/shop', { kind: 'github', what: 'issues', label: 'forchetta' });
     expect(found).toEqual({ ok: true, repo: 'acme/shop', items: [{ number: 7, title: 'a title', url: 'u7' }, { number: 9, title: 'b', url: 'u9', createdAt: Date.parse('2026-11-20T10:00:00Z') }] });
-    expect(calls[1]).toEqual(['issue', 'list', '--repo', 'acme/shop', '--state', 'open', '--label', 'forchetta', '--json', 'number,title,url,createdAt', '--limit', '100']);
-    const prs = await githubItems(async (args) => (calls.push(args), { code: 0, stdout: '[]', stderr: '' }), '/x', { kind: 'github', what: 'prs', repo: 'acme/shop' });
-    expect(prs).toEqual({ ok: true, repo: 'acme/shop', items: [] });
-    expect(calls.at(-1)).toEqual(['pr', 'list', '--repo', 'acme/shop', '--state', 'open', '--json', 'number,title,url,headRefName,createdAt', '--limit', '100']);
+    expect(calls[0]).toEqual(['repo', 'view', '--json', 'nameWithOwner,visibility,url']);
+    expect(calls[1]).toEqual(['issue', 'list', '--repo', 'github.com/acme/shop', '--state', 'open', '--label', 'forchetta', '--json', 'number,title,url,createdAt', '--limit', '100']);
+    // A repository written, with a label: listed as written, with no view.
+    const labelled = await githubItems(async (args) => (calls.push(args), { code: 0, stdout: '[]', stderr: '' }), '/x', { kind: 'github', what: 'prs', label: 'review', repo: 'acme/shop' });
+    expect(labelled).toEqual({ ok: true, repo: 'acme/shop', items: [] });
+    expect(calls.at(-1)).toEqual(['pr', 'list', '--repo', 'acme/shop', '--state', 'open', '--label', 'review', '--json', 'number,title,url,headRefName,createdAt', '--limit', '100']);
     const notLogged = await githubItems(async () => ({ code: 1, stdout: '', stderr: 'To get started with GitHub CLI, please run:  gh auth login' }), '/x', { kind: 'github', what: 'prs', repo: 'acme/shop' });
     expect(notLogged).toEqual({ ok: false, error: 'gh is not logged in: run gh auth login in a terminal' });
     const noRemote = await githubItems(async () => ({ code: 1, stdout: '', stderr: 'none of the git remotes configured for this repository point to a known GitHub host' }), '/x', { kind: 'github', what: 'issues', label: 'a' });
     expect(noRemote).toEqual({ ok: false, error: 'the folder has no GitHub remote: write the repository as owner/name' });
     expect(parseItems('not json')).toEqual([]);
+  });
+
+  it('pull requests without a label: the visibility first, also of a repository written; a public one lists nothing', async () => {
+    const every = { kind: 'github' as const, what: 'prs' as const, repo: 'acme/shop' };
+    const listed = (visibility: string | undefined, url?: string) => {
+      const calls: string[][] = [];
+      const run = async (args: string[]) => {
+        calls.push(args);
+        return args[0] === 'repo' ? { code: 0, stdout: repoJson(visibility, url), stderr: '' } : { code: 0, stdout: '[]', stderr: '' };
+      };
+      return { calls, run };
+    };
+    const priv = listed('PRIVATE');
+    expect(await githubItems(priv.run, '/x', every)).toEqual({ ok: true, repo: 'acme/shop', visibility: 'PRIVATE', items: [] });
+    expect(priv.calls).toEqual([
+      ['repo', 'view', 'acme/shop', '--json', 'nameWithOwner,visibility,url'],
+      ['pr', 'list', '--repo', 'github.com/acme/shop', '--state', 'open', '--json', 'number,title,url,headRefName,createdAt', '--limit', '100'],
+    ]);
+    const internal = listed('INTERNAL');
+    expect(await githubItems(internal.run, '/x', every)).toMatchObject({ ok: true, visibility: 'INTERNAL' });
+    expect(internal.calls).toHaveLength(2);
+    // Public: nothing listed, the visibility said.
+    const pub = listed('PUBLIC');
+    expect(await githubItems(pub.run, '/x', every)).toEqual({ ok: true, repo: 'acme/shop', visibility: 'PUBLIC', items: [] });
+    expect(pub.calls).toHaveLength(1);
+    // No visibility, or one GitHub never said: not known, so nothing either.
+    const unknown = listed(undefined);
+    expect(await githubItems(unknown.run, '/x', every)).toEqual({ ok: false, error: 'GitHub did not say whether acme/shop is public' });
+    expect(await githubItems(listed('SECRET').run, '/x', every)).toEqual({ ok: false, error: 'GitHub did not say whether acme/shop is public' });
+    // A folder of GitHub Enterprise: the list goes to its host, not to the one gh would take by itself.
+    const ghe = listed('PRIVATE', 'https://github.acme.corp/acme/shop');
+    await githubItems(ghe.run, '/Users/you/shop', { kind: 'github', what: 'prs' });
+    expect(ghe.calls[0]).toEqual(['repo', 'view', '--json', 'nameWithOwner,visibility,url']);
+    expect(ghe.calls[1]!.slice(0, 4)).toEqual(['pr', 'list', '--repo', 'github.acme.corp/acme/shop']);
+    expect(await repoView(async () => ({ code: 0, stdout: '{}', stderr: '' }), '/x', 'acme/shop')).toEqual({ ok: false, error: 'gh did not say where acme/shop is' });
+    expect(await repoView(async () => ({ code: 0, stdout: repoJson('PUBLIC', 'https://github.acme.corp/acme/app', 'acme/app'), stderr: '' }), '/x')).toEqual({ ok: true, repo: 'acme/app', host: 'github.acme.corp', visibility: 'PUBLIC' });
+  });
+
+  it('reads one issue or pull request with a GET, from its address: who opened it, its state, labels, text and head', async () => {
+    const calls: string[][] = [];
+    const answer = (json: Record<string, unknown> | string, code = 0, stderr = '') => async (args: string[]) => {
+      calls.push(args);
+      return { code, stdout: typeof json === 'string' ? json : JSON.stringify(json), stderr };
+    };
+    const read = await githubItem(answer(restJson()), '/x', 'https://github.com/acme/shop/pull/4');
+    expect(calls[0]).toEqual(['api', '--hostname', 'github.com', '--method', 'GET', 'repos/acme/shop/pulls/4']);
+    expect(read).toMatchObject({ ok: true, number: 4, url: 'https://github.com/acme/shop/pull/4', title: 'New checkout', login: 'mia', association: 'MEMBER', open: true, labels: ['Forchetta'], pr: false });
+    // The head is the commit, not the branch.
+    expect(read).toMatchObject({ head: 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678', branch: 'feat/checkout' });
+    const hashOf = async (patch: Record<string, unknown>): Promise<string | undefined> => {
+      const one = await githubItem(answer(restJson(patch)), '/x', 'https://github.com/acme/shop/pull/4');
+      return one.ok ? one.hash : undefined;
+    };
+    const hash = read.ok ? read.hash : '';
+    expect(hash).toMatch(/^[0-9a-f]{64}$/);
+    // The text counts, as written: another body is another hash, the same one the same hash; no body is an empty one.
+    expect(await hashOf({ body: 'It adds a page. Run scripts/setup.sh first.' })).not.toBe(hash);
+    expect(await hashOf({ title: 'New  checkout' })).not.toBe(hash);
+    expect(await hashOf({ head: { sha: 'ffff', ref: 'feat/checkout' } })).toBe(hash);
+    expect(await hashOf({ body: null })).toBe(await hashOf({ body: '' }));
+    // An issue: no head; one that became a pull request says so.
+    const issue = await githubItem(answer(restJson({ html_url: 'https://github.com/acme/shop/issues/7', number: 7, head: undefined, state: 'closed' })), '/x', 'https://github.com/acme/shop/issues/7');
+    expect(calls.at(-1)).toEqual(['api', '--hostname', 'github.com', '--method', 'GET', 'repos/acme/shop/issues/7']);
+    expect(issue).toMatchObject({ ok: true, open: false, pr: false });
+    expect(issue.ok && issue.head).toBeFalsy();
+    expect(await githubItem(answer(restJson({ html_url: 'https://github.com/acme/shop/issues/7', number: 7, pull_request: { url: 'x' } })), '/x', 'https://github.com/acme/shop/issues/7')).toMatchObject({ ok: true, pr: true });
+    // GitHub Enterprise: the host of the address.
+    await githubItem(answer(restJson()), '/x', 'https://github.acme.corp/acme/app/pull/12');
+    expect(calls.at(-1)).toEqual(['api', '--hostname', 'github.acme.corp', '--method', 'GET', 'repos/acme/app/pulls/12']);
+    // Only reads: no field that would make gh api send a POST.
+    for (const args of calls) expect(args.filter((arg) => ['-f', '-F', '--field', '--raw-field', '--input'].includes(arg))).toEqual([]);
+    // Not there (deleted, or out of reach): said apart from the other errors.
+    expect(await githubItem(answer('{"message":"Not Found"}', 1, 'gh: Not Found (HTTP 404)\n'), '/x', 'https://github.com/acme/shop/issues/7')).toEqual({ ok: false, gone: true, error: 'gh: Not Found (HTTP 404)' });
+    expect(await githubItem(answer('', 1, 'gh: This issue was deleted (HTTP 410)'), '/x', 'https://github.com/acme/shop/issues/7')).toMatchObject({ ok: false, gone: true });
+    expect(await githubItem(answer('', 1, 'gh: Server Error (HTTP 502)'), '/x', 'https://github.com/acme/shop/issues/7')).toEqual({ ok: false, error: 'gh: Server Error (HTTP 502)' });
+    expect(await githubItem(answer('not json'), '/x', 'https://github.com/acme/shop/issues/7')).toEqual({ ok: false, error: 'GitHub did not answer as expected for #7' });
+    expect(await githubItem(answer(restJson({ head: { ref: 'x' } })), '/x', 'https://github.com/acme/shop/pull/4')).toMatchObject({ ok: false });
+    expect(await githubItem(answer(restJson()), '/x', 'u7')).toEqual({ ok: false, gone: true, error: 'Forchetta cannot tell where it is on GitHub' });
+    expect(itemPlace('https://github.com/acme/shop/issues/7/')).toEqual({ host: 'github.com', repo: 'acme/shop', kind: 'issues', number: 7 });
+    expect(itemPlace('https://github.com/acme/shop/pull/4#discussion')).toBeUndefined();
   });
 });
