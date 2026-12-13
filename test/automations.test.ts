@@ -1365,6 +1365,54 @@ describe('GitHub: what starts a run by itself, and who', () => {
     view.release();
     expect(await pending).toEqual({ ok: false, error: 'an automation called "reviews" already exists' });
   });
+
+  it('a read of GitHub that takes long holds up no run at work of another automation', async () => {
+    // Saved before and paused by you: #4 waits in its queue.
+    const paused = { at: new Date(2026, 10, 23, 7, 0).getTime(), by: 'you', reason: 'paused by you' };
+    const { file, id } = legacyFile('slow-read.json', { trigger: { kind: 'github', what: 'prs', label: 'Forchetta' }, paused });
+    const gh = fakeGh();
+    gh.items.set('repos/acme/shop/pulls/4', restJson());
+    const w = world({ gh, file });
+    // After it in the list, in another folder: a run at work.
+    const fixes = await saved(w, queueInput({ cwd: '/Users/you/site' }));
+    w.automations.act(fixes, 'add', { text: 'APP-1' });
+    await w.automations.tick();
+    const lead = w.crewOf(fixes).agents.lead!;
+    // gh takes long to read #4 again before its run; meanwhile that run passes its budget, and the tick sees it.
+    const read = held();
+    gh.hold.api = read.promise;
+    w.cost.set(lead, 6);
+    w.automations.act(id, 'resume');
+    const ticking = w.automations.tick();
+    await settle();
+    expect(w.automations.get(id)!.items[0]!.status).toBe('waiting');
+    expect(w.automations.get(fixes)!.items[0]).toMatchObject({ status: 'failed', note: expect.stringMatching(/^it passed its budget/) });
+    gh.hold.api = undefined;
+    read.release();
+    await ticking;
+    expect(w.runOf(id)).toMatchObject({ label: '#4 New checkout' });
+  });
+
+  it('one item after another held before its run: gh reads the next one only for the time of a tick', async () => {
+    // Saved before: three pull requests of someone else, each read again before its run.
+    const pr = (n: number) => ({ id: randomUUID(), label: `#${n} Page ${n}`, fields: { number: String(n), title: `Page ${n}`, url: `https://github.com/acme/shop/pull/${n}`, branch: `page-${n}` }, source: 'github', status: 'waiting', addedAt: new Date(2026, 10, 23, 7, 0).getTime(), number: n });
+    const { file, id } = legacyFile('slow-reads.json', { trigger: { kind: 'github', what: 'prs', label: 'Forchetta' }, seen: [4, 5, 6], items: [pr(4), pr(5), pr(6)] });
+    const gh = fakeGh();
+    for (const n of [4, 5, 6]) gh.items.set(`repos/acme/shop/pulls/${n}`, restJson({ number: n, title: `Page ${n}`, html_url: `https://github.com/acme/shop/pull/${n}`, user: { login: 'eve' }, author_association: 'NONE' }));
+    const w = world({ gh, file });
+    // Each read takes 15 s: after two, the tick has had its time, and the third waits for the next tick.
+    const run = gh.run;
+    gh.run = async (args, cwd) => {
+      if (args[0] === 'api') w.clock.now += 15_000;
+      return run(args, cwd);
+    };
+    await w.automations.tick();
+    const auto = w.automations.get(id)!;
+    expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'waiting']);
+    expect(w.notices.at(-1)).toMatchObject({ kind: 'held', title: 'reviews: 2 wait for your approval' });
+    await w.automations.tick();
+    expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'held']);
+  });
 });
 
 describe('a team stopped', () => {

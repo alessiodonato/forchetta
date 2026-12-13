@@ -467,6 +467,7 @@ export class Automations {
 
   private async look(): Promise<void> {
     try {
+      // First the runs at work, and those that end, of every automation: a slow gh below holds up none of them.
       for (const auto of [...this.automations]) {
         const now = this.now();
         const running = auto.items.find((item) => item.status === 'running');
@@ -475,15 +476,20 @@ export class Automations {
           if (item.closing === 'asked') this.close(auto, item, now);
           else if (item.closing === 'kept') this.kept(item, now);
         }
+      }
+      // Then what starts: each automation tries its next item, and more of them only for the time of a tick.
+      const until = this.now() + AUTO_TICK_MS;
+      for (const auto of [...this.automations]) {
+        if (!this.automations.includes(auto)) continue;
         if (auto.paused) this.checkPaused(auto);
-        if (auto.paused || !this.automations.includes(auto)) continue;
-        this.feed(auto, now);
+        if (auto.paused) continue;
+        this.feed(auto, this.now());
         if (auto.items.some((item) => item.status === 'running')) continue;
         // An item of GitHub held, or out of the queue, before its run: the next one, in the same look (a queue from
         // before an update goes in minutes, not one item each look); then one notice for those held.
         let held = 0;
         let first: string | undefined;
-        for (let n = 0; n < READS_MAX; n++) {
+        for (let n = 0; n < READS_MAX && (n === 0 || this.now() < until); n++) {
           const next = auto.items.find((item) => item.status === 'waiting');
           if (!next || this.waitReason(auto, this.now())) break;
           await this.start(auto, next, this.now());
