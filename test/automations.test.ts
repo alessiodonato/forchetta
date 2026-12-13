@@ -591,9 +591,16 @@ describe('the runs of an automation', () => {
     const v = world({ templates: [numbered], gh });
     const id = await saved(v, queueInput({ template: 'issues', values: {}, trigger: { kind: 'github', what: 'issues', label: 'forchetta' }, goal: 'Work on #{number}: {title}' }));
     await new Promise((resolve) => setTimeout(resolve, 5));
-    // The repository of the folder, then its issues with the label.
-    expect(gh.cwds.slice(0, 2)).toEqual(['/Users/you/shop', '/Users/you/shop']);
-    expect(gh.calls[1]).toEqual(['issue', 'list', '--repo', 'github.com/acme/shop', '--state', 'open', '--label', 'forchetta', '--json', 'number,title,url,createdAt', '--limit', '100']);
+    // One look, in the folder: its repository, then its issues with the label. Then each new one is read from its
+    // address, and #7 once more just before its run.
+    expect(gh.calls.map((args) => args.join(' '))).toEqual([
+      'repo view --json nameWithOwner,visibility,url',
+      'issue list --repo github.com/acme/shop --state open --label forchetta --json number,title,url,createdAt --limit 100',
+      'api --hostname github.com --method GET repos/acme/shop/issues/7',
+      'api --hostname github.com --method GET repos/acme/shop/issues/9',
+      'api --hostname github.com --method GET repos/acme/shop/issues/7',
+    ]);
+    expect(gh.cwds).toEqual(['/Users/you/shop', '/Users/you/shop', '/', '/', '/']);
     const auto = v.automations.get(id)!;
     // The first started at once (the look found two); the second waits.
     expect(auto.items.map((item) => [item.label, item.status])).toEqual([
