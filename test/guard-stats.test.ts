@@ -122,6 +122,19 @@ describe('the counts', () => {
     );
     expect(dayOf(new Date(2026, 0, 5, 23, 59).getTime())).toBe('2026-01-05');
   });
+
+  it('the measurement of what commands change unseen: listed last, out of the top line and of the summary', () => {
+    const counts = { held: 2, watched: 40, unseen: 1, unseenLow: 3 };
+    expect(statLines(counts).map((line) => `${line.count} ${line.text}`)).toEqual([
+      '2 edits stopped while another session was changing the file',
+      '1 held file changed by a command with no write seen (measured: probably a script)',
+      '3 held files changed with no write seen, less sure (measured: other commands at work, the background, or a long one)',
+      '40 commands run while another session held files in their folder (measured)',
+    ]);
+    expect(guardTotal(counts)).toBe(2);
+    expect(shortSummary(counts)).toBe('2 stops');
+    expect(shortSummary({ watched: 4, unseen: 1 })).toBe('nothing');
+  });
 });
 
 describe('forchetta stats', () => {
