@@ -24,6 +24,7 @@ import { Attention } from './attention.ts';
 import { Conflicts, shellWrittenFiles, writtenFile } from './conflicts.ts';
 import { type GuardDecision, Guard, hookOutput, otherName, parseStatus } from './guard.ts';
 import { GuardStats } from './guard-stats.ts';
+import { Unseen } from './unseen.ts';
 import { Loops } from './loops.ts';
 import { changedNote, Coherence } from './coherence.ts';
 import { Servers } from './servers.ts';
@@ -458,6 +459,24 @@ function main(): void {
       const text = await runQuick(gitProgram('/usr/bin/git'), ['-c', 'core.fsmonitor=false', '-C', repo, 'status', '--porcelain=v1', '-z', '--untracked-files=all']);
       return text === undefined ? undefined : parseStatus(text, repo);
     },
+  });
+  // How often a command changes a file another session holds with no write seen: a measurement (daemon/unseen.ts).
+  const unseen = new Unseen({
+    held: (tree, agent, max) => guard?.heldIn(tree, agent, max) ?? [],
+    stat: (file) => {
+      try {
+        const info = statSync(file);
+        return { size: info.size, mtimeMs: info.mtimeMs };
+      } catch {
+        return undefined;
+      }
+    },
+    wroteSince: (file, since) => guard?.wroteSince(file, since) ?? false,
+    treeOf: (agent) => rootOf(agent.cwd),
+    count: (kind) => guardStats.count(kind),
+    log: (line) => log(line),
+    nameOf: (agent) => displayName(agent),
+    later: (run, ms) => void setTimeout(run, ms).unref(),
   });
   const servers = new Servers({
     agents: () => registry.agents.values(),
@@ -1131,6 +1150,9 @@ function main(): void {
       }
       // A write the guard let through, and stopped after: what it claimed goes (daemon/guard.ts).
       if (stop?.decision === 'deny' && stop !== first) guard?.stopped(agent, payload);
+      // A command that goes now, or that is asked to you: at work in its folder; when it goes, what the files other
+      // sessions hold are like before it runs (daemon/unseen.ts).
+      if (stop?.decision !== 'deny' && guardFor(agent).files) unseen.before(agent, payload, stop?.decision === 'ask');
       if (stop?.decision) {
         log(`guard: ${stop.decision} for ${name} (${payload.tool_name})`);
         if (stop.decision === 'deny' || stop.decision === 'ask') ledger.append({ t: Date.now(), kind: 'guard', decision: stop.decision, ...(payload.tool_name ? { tool: payload.tool_name } : {}), ...who(agent) });
@@ -1223,6 +1245,7 @@ function main(): void {
         }
       }
       guard?.hook(agent, payload);
+      unseen.hook(agent, payload);
       for (const file of files) conflicts.wrote(agent.id, file);
       if (files.length > 0) {
         updateConflicts();

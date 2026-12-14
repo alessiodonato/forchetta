@@ -32,7 +32,15 @@ export type GuardStatKind =
   /** A session going in circles: the same call failing the same way again and again. */
   | 'loop'
   /** You let a session through from its box. */
-  | 'letThrough';
+  | 'letThrough'
+  /**
+   * A measurement, not a stop (daemon/unseen.ts): a command of Bash or PowerShell run while other sessions held files
+   * in its folder; one of those files that changed during it with no write seen, when it ran alone there; the same,
+   * with other commands there too, or in the background (less sure).
+   */
+  | 'watched'
+  | 'unseen'
+  | 'unseenLow';
 
 export type GuardCounts = Partial<Record<GuardStatKind, number>>;
 
@@ -64,6 +72,9 @@ const PHRASES: Array<[GuardStatKind, string, string]> = [
   ['arrival', 'note at the start of a session: who was halfway through what', 'notes at the start of a session: who was halfway through what'],
   ['loop', 'session going in circles, flagged', 'sessions going in circles, flagged'],
   ['letThrough', 'time you let a session through', 'times you let a session through'],
+  ['unseen', 'held file changed by a command with no write seen (measured: probably a script)', 'held files changed by a command with no write seen (measured: probably a script)'],
+  ['unseenLow', 'held file changed with no write seen while other commands ran too (measured, less sure)', 'held files changed with no write seen while other commands ran too (measured, less sure)'],
+  ['watched', 'command run while another session held files in its folder (measured)', 'commands run while another session held files in their folder (measured)'],
 ];
 
 /** What the guard stopped or asked: it acted. */
