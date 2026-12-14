@@ -475,9 +475,15 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     await sleep(1500);
     t.again.type('\r');
     check('/exit ends a session, and its host goes', Boolean(await until(() => t.state(a) === 'ended' && !alive(pid))), t.state(a));
-    const removed = forchetta('hooks', 'uninstall', '--yes');
+    // A session of Claude Code that starts or ends may write its settings while the command reads them: the command then
+    // leaves them as they are and says to run it again (src/cli/hooks.ts), as anyone would.
+    let removed = forchetta('hooks', 'uninstall', '--yes');
+    for (let n = 0; n < 3 && /changed meanwhile/.test(`${removed.stdout}${removed.stderr}`); n++) {
+      await sleep(2000);
+      removed = forchetta('hooks', 'uninstall', '--yes');
+    }
     const left = JSON.parse(readFileSync(settingsFile, 'utf8'));
-    check('hooks uninstall leaves the settings as they were', removed.status === 0 && left.hooks === undefined && left.statusLine.command.includes('mine.js'), JSON.stringify(left));
+    check('hooks uninstall leaves the settings as they were', removed.status === 0 && left.hooks === undefined && left.statusLine.command.includes('mine.js'), `${removed.status}: ${`${removed.stdout}${removed.stderr}`.trim().slice(-200)} | ${JSON.stringify(left).slice(0, 200)}`);
   };
 
   return t;
