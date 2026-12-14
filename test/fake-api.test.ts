@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { commandsOf, type FakeApi, fakeApi } from '../scripts/dev/fake-api.mjs';
+import { commandsOf, type FakeApi, fakeApi, lastRead } from '../scripts/dev/fake-api.mjs';
 
 // The stand-in for the API of Claude that the end-to-end tests give to the real Claude Code: what the prompt says is
 // what it does, one tool a request, in the order written.
@@ -80,5 +80,69 @@ describe('the fake API', () => {
     expect(answer.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/^You said: /) });
     // RUN goes to the shell there is.
     expect((await ask(api, [prompt('RUN echo hi > x.txt')])).content[0]).toMatchObject({ name: 'Bash', input: { command: 'echo hi > x.txt' } });
+  });
+});
+
+describe('a session that waits, as the guard asks, and goes on when the file is free', () => {
+  const read = (file: string, id: string): Message => ({ role: 'assistant', content: [{ type: 'tool_use', id, name: 'Read', input: { file_path: file } }] });
+  const gave = (id: string, text: string): Message => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] });
+  const said = (text: string): Message => ({ role: 'assistant', content: [{ type: 'text', text }] });
+
+  it('reads REWRITE, a named HOLD and ON FREE; a WRITE inside REWRITE is not one', () => {
+    expect(commandsOf('READ "/p/c.md" HOLD "read" REWRITE "/p/c.md" "beta: 0" "beta: B"')).toEqual([
+      { kind: 'read', file: '/p/c.md' },
+      { kind: 'hold', name: 'read' },
+      { kind: 'rewrite', file: '/p/c.md', old: 'beta: 0', new: 'beta: B' },
+    ]);
+  });
+
+  it('the file as the session last read it, without the numbers of its lines nor what Claude Code adds', () => {
+    const messages: Message[] = [read('/p/c.md', 'r1'), gave('r1', '     1\talpha: 0\n     2\tbeta: 0'), read('/p/c.md', 'r2'), gave('r2', '     1→alpha: A\r\n     2→beta: 0\n\n<system-reminder>a note</system-reminder>')];
+    expect(lastRead(messages, '/p/c.md')).toBe('alpha: A\nbeta: 0\n');
+    expect(lastRead(messages.slice(0, 2), '/p/c.md')).toBe('alpha: 0\nbeta: 0\n');
+    expect(lastRead(messages, '/p/other.md')).toBeUndefined();
+    // What follows the last newline, shown as an empty line, is not a line of the file; an empty line before it is.
+    expect(lastRead([read('/p/d.md', 'r3'), gave('r3', '     1\ta\n     2\t')], '/p/d.md')).toBe('a\n');
+    expect(lastRead([read('/p/d.md', 'r4'), gave('r4', '     1\ta\n     2\t\n     3\t')], '/p/d.md')).toBe('a\n\n');
+  });
+
+  it('REWRITE writes the whole file again with a command, from its last read: cat > in Bash, Set-Content in PowerShell', async () => {
+    const api = await started();
+    const text = 'READ "/p/c.md" REWRITE "/p/c.md" "beta: 0" "beta: B"';
+    const history = [prompt(text), read('/p/c.md', 'r1'), gave('r1', '     1\talpha: 0\n     2\tbeta: 0')];
+    expect((await ask(api, history)).content[0]).toMatchObject({ name: 'Bash', input: { command: "cat > '/p/c.md' <<'EOF'\nalpha: 0\nbeta: B\nEOF" } });
+    const power = await ask(api, history, ['Read', 'PowerShell'].map((name) => ({ name, input_schema: { type: 'object' } })));
+    expect(power.content[0]).toMatchObject({ name: 'PowerShell', input: { command: "Set-Content -LiteralPath '/p/c.md' -Value @'\nalpha: 0\nbeta: B\n'@" } });
+  });
+
+  it('a named HOLD waits before the next tool until its release, once; it does not keep the turn open at its end', async () => {
+    const api = await started();
+    const text = 'READ "/p/c.md" HOLD "read" REWRITE "/p/c.md" "beta: 0" "beta: B"';
+    const history = [prompt(text), read('/p/c.md', 'r1'), gave('r1', '     1\tbeta: 0')];
+    const next = ask(api, history);
+    await expect.poll(() => api.holding('read')).toBe(1);
+    expect(api.holding('other')).toBe(0);
+    api.release('read');
+    expect((await next).content[0]).toMatchObject({ name: 'Bash' });
+    // Asked again: no second wait; and after the last tool the turn ends.
+    expect((await ask(api, history)).content[0]).toMatchObject({ name: 'Bash' });
+    const end = await ask(api, [...history, call({}), result('denied')]);
+    expect(end.content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/^done: /) });
+    expect(api.holding()).toBe(0);
+  });
+
+  it('ON FREE: what the first prompt said, done when Forchetta says the file is free; not before', async () => {
+    const api = await started();
+    const plan = 'READ "/p/c.md" ON FREE: READ "/p/c.md" REWRITE "/p/c.md" "beta: 0" "beta: B"';
+    const first = await ask(api, [prompt(plan)]);
+    expect(first.content[0]).toMatchObject({ name: 'Read' });
+    const turn = [prompt(plan), read('/p/c.md', 'r1'), gave('r1', '     1\tbeta: 0')];
+    expect((await ask(api, turn)).content[0]).toMatchObject({ type: 'text' });
+    const notice = prompt('Forchetta: src/c.md is free now ("shop" ended its turn). You can go on.');
+    expect((await ask(api, [...turn, said('done'), notice])).content[0]).toMatchObject({ name: 'Read', input: { file_path: '/p/c.md' } });
+    const again = [...turn, said('done'), notice, read('/p/c.md', 'r2'), gave('r2', '     1\talpha: A\n     2\tbeta: 0')];
+    expect((await ask(api, again)).content[0]).toMatchObject({ name: 'Bash', input: { command: "cat > '/p/c.md' <<'EOF'\nalpha: A\nbeta: B\nEOF" } });
+    // Another prompt of words, with no notice: as before.
+    expect((await ask(api, [prompt(plan), said('done'), prompt('say hello')])).content[0]).toMatchObject({ type: 'text', text: expect.stringMatching(/^You said: /) });
   });
 });

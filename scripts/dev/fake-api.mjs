@@ -1,37 +1,83 @@
 // A stand-in for the API of Claude, for the end-to-end tests: Claude Code itself, with answers made here and no account.
 // What the prompt says is what Claude does, one tool a request, in the order it is written:
 //   WRITE "<file>" writes that file; READ "<file>" reads it; EDIT "<file>" "<old>" "<new>" changes <old> into <new> in
-//   it; RUN <command> runs it in the shell there is (to the end of the line). HOLD keeps the turn open after the last
-//   tool, until release().
+//   it; RUN <command> runs it in the shell there is (to the end of the line); REWRITE "<file>" "<old>" "<new>" writes
+//   the whole file again with a command of the shell (cat > in Bash, Set-Content in PowerShell), from what its last
+//   READ gave, with <old> changed into <new>: a session that rewrites a file from what it read before.
+//   HOLD keeps the turn open after the last tool, until release(). HOLD "<name>" waits there, before the next tool,
+//   until release(<name>).
+//   ON FREE: what follows, in the first prompt, is what the session does when Forchetta tells it a file is free again
+//   ("… is free now …"): a session that waited, as the guard asks, and goes on.
 import { createServer } from 'node:http';
 
-/** The tools a prompt asks for, in its order. */
+/** The tools a prompt asks for, in its order, with the named waits between them. */
 export function commandsOf(text) {
   const found = [];
-  for (const match of text.matchAll(/WRITE "([^"]+)"|READ "([^"]+)"|EDIT "([^"]+)" "([^"]*)" "([^"]*)"|RUN (.+)/g)) {
-    if (match[1]) found.push({ kind: 'write', file: match[1] });
-    else if (match[2]) found.push({ kind: 'read', file: match[2] });
-    else if (match[3]) found.push({ kind: 'edit', file: match[3], old: match[4], new: match[5] });
-    else found.push({ kind: 'run', command: match[6].trim() });
+  const pattern = /REWRITE "([^"]+)" "([^"]*)" "([^"]*)"|\bWRITE "([^"]+)"|READ "([^"]+)"|EDIT "([^"]+)" "([^"]*)" "([^"]*)"|HOLD "([^"]+)"|RUN (.+)/g;
+  for (const match of text.matchAll(pattern)) {
+    if (match[1]) found.push({ kind: 'rewrite', file: match[1], old: match[2], new: match[3] });
+    else if (match[4]) found.push({ kind: 'write', file: match[4] });
+    else if (match[5]) found.push({ kind: 'read', file: match[5] });
+    else if (match[6]) found.push({ kind: 'edit', file: match[6], old: match[7], new: match[8] });
+    else if (match[9]) found.push({ kind: 'hold', name: match[9] });
+    else found.push({ kind: 'run', command: match[10].trim() });
   }
   return found;
 }
 
+/** What the last Read of a file gave, without the numbers of its lines: the file as the session saw it. */
+export function lastRead(messages, file) {
+  const reads = new Set();
+  let found;
+  for (const message of messages) {
+    if (!Array.isArray(message.content)) continue;
+    for (const part of message.content) {
+      if (part.type === 'tool_use' && part.name === 'Read' && part.input?.file_path === file) reads.add(part.id);
+      if (part.type === 'tool_result' && reads.has(part.tool_use_id)) found = part.content;
+    }
+  }
+  if (found === undefined) return undefined;
+  const text = typeof found === 'string' ? found : found.filter((one) => one.type === 'text').map((one) => one.text).join('\n');
+  // "     1\talpha: 0", or with an arrow: the lines of the file; what Claude Code adds around them is not.
+  const lines = text.split('\n').flatMap((line) => {
+    const numbered = /^\s*\d+(?:\t|→)(.*)$/.exec(line.replace(/\r$/, ''));
+    return numbered ? [numbered[1]] : [];
+  });
+  // The last line shown empty is the end of the last one: Claude Code shows what follows the last newline too.
+  if (lines.at(-1) === '') lines.pop();
+  return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+}
+
 /** The call of a tool for a command, if Claude Code offers that tool. */
-function toolFor(command, names, text) {
+function toolFor(command, names, text, messages) {
   if (command.kind === 'write') return names.includes('Write') ? { name: 'Write', input: { file_path: command.file, content: `written at ${Date.now()}\n` } } : undefined;
   if (command.kind === 'read') return names.includes('Read') ? { name: 'Read', input: { file_path: command.file } } : undefined;
   if (command.kind === 'edit') return names.includes('Edit') ? { name: 'Edit', input: { file_path: command.file, old_string: command.old, new_string: command.new } } : undefined;
   const shell = names.includes('PowerShell') && (!names.includes('Bash') || text.includes('POWERSHELL')) ? 'PowerShell' : 'Bash';
-  return names.includes(shell) ? { name: shell, input: { command: command.command, description: 'what the test asks' } } : undefined;
+  if (!names.includes(shell)) return undefined;
+  if (command.kind === 'rewrite') {
+    const seen = lastRead(messages, command.file);
+    if (seen === undefined) return undefined;
+    const content = seen.replace(command.old, command.new);
+    const line =
+      shell === 'Bash'
+        ? `cat > '${command.file}' <<'EOF'\n${content}EOF`
+        : `Set-Content -LiteralPath '${command.file}' -Value @'\n${content.replace(/\n$/, '')}\n'@`;
+    return { name: shell, input: { command: line, description: 'what the test asks' } };
+  }
+  return { name: shell, input: { command: command.command, description: 'what the test asks' } };
 }
 
 export function fakeApi() {
+  /** The turns that wait: at the end of their last tool (no name), or before a tool (HOLD "<name>"). */
   const waiting = new Set();
+  /** The names already let go: a request made again does not wait twice. */
+  const released = new Set();
   const prompts = [];
   const tools = new Set();
   /** The last requests as they came, to look for a text that Claude Code put anywhere in them. */
   const bodies = [];
+  const wait = (name) => new Promise((go) => waiting.add({ name, go }));
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
@@ -47,14 +93,18 @@ export function fakeApi() {
       const ask = JSON.parse(body || '{}');
       for (const tool of ask.tools ?? []) tools.add(tool.name);
       const names = (ask.tools ?? []).map((tool) => tool.name);
+      const messages = ask.messages ?? [];
       const textOf = (message) => (typeof message.content === 'string' ? message.content : (message.content ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('\n'));
       const isResult = (message) => Array.isArray(message.content) && message.content.some((part) => part.type === 'tool_result');
       // Words of the user, not what Claude Code adds: a prompt after a tool refused comes in the message of its result.
       const ownWords = (message) => typeof message.content === 'string' || (message.content ?? []).some((part) => part.type === 'text' && !part.text.trimStart().startsWith('<system-reminder>'));
-      const users = (ask.messages ?? []).filter((message) => message.role === 'user');
+      const users = messages.filter((message) => message.role === 'user');
       // The prompt of the turn at hand: the last message of the user with words of the user.
       const asked = [...users].reverse().find((message) => !isResult(message) || ownWords(message));
       const text = asked ? textOf(asked) : '';
+      // Forchetta says a file is free: what the first prompt said to do then, after ON FREE:.
+      const plan = users.map(textOf).find((one) => one.includes('ON FREE:'));
+      const script = plan && !text.includes('ON FREE:') && text.includes('is free now') ? plan.split('ON FREE:')[1] : text.split('ON FREE:')[0];
       const last = users.at(-1);
       // The result of a tool of this turn: not one that came with its prompt.
       const result = last && last !== asked && Array.isArray(last.content) ? last.content.find((part) => part.type === 'tool_result') : undefined;
@@ -63,10 +113,25 @@ export function fakeApi() {
       let use;
       if (names.length > 0) {
         if (!result) prompts.push(text);
-        const next = commandsOf(text)[done];
-        if (next) use = toolFor(next, names, text);
+        const commands = commandsOf(script);
+        // The tool to call now, and the named waits just before it.
+        let tool = -1;
+        let before = [];
+        for (const command of commands) {
+          if (command.kind === 'hold') {
+            before.push(command.name);
+            continue;
+          }
+          tool++;
+          if (tool === done) {
+            for (const name of before) if (!released.has(name)) await wait(name);
+            use = toolFor(command, names, text, messages);
+            break;
+          }
+          before = [];
+        }
       }
-      if (!use && result && text.includes('HOLD')) await new Promise((resolve) => waiting.add(resolve));
+      if (!use && result && /\bHOLD\b(?!\s*")/.test(script)) await wait(undefined);
       const reply = result ? `done: ${JSON.stringify(result.content).slice(0, 400)}` : `You said: ${text.slice(-200)}`;
       const block = use ? { type: 'tool_use', id: `toolu_${Math.random().toString(36).slice(2, 14)}`, name: use.name, input: {} } : { type: 'text', text: '' };
       const delta = use ? { type: 'input_json_delta', partial_json: JSON.stringify(use.input) } : { type: 'text_delta', text: reply };
@@ -89,11 +154,18 @@ export function fakeApi() {
       return res.end();
     });
   });
-  const release = () => {
-    for (const go of waiting) go();
-    waiting.clear();
+  /** Lets the turns that wait go on: all of them, or those of one name. */
+  const release = (name) => {
+    if (name !== undefined) released.add(name);
+    for (const one of [...waiting]) {
+      if (name !== undefined && one.name !== name) continue;
+      if (one.name !== undefined) released.add(one.name);
+      one.go();
+      waiting.delete(one);
+    }
   };
+  const holding = (name) => [...waiting].filter((one) => name === undefined || one.name === name).length;
   /** Whether a request so far had this text anywhere: in a prompt, in the result of a tool, in what Claude Code adds. */
   const seen = (words) => bodies.some((one) => one.includes(words));
-  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, prompts, tools, seen, release, holding: () => waiting.size, close: () => server.close() })));
+  return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve({ url: `http://127.0.0.1:${server.address().port}`, prompts, tools, seen, release, holding, close: () => server.close() })));
 }
