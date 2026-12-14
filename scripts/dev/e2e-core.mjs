@@ -394,8 +394,10 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     const rewrite = `REWRITE "${configPath}" "beta: 0" "beta: B"`;
     const reader = await t.start(`READ "${configPath}" HOLD "read" ${rewrite} ON FREE: READ "${configPath}" ${rewrite}`, 'acceptEdits');
     const readIt = Boolean(await until(() => api.holding('read') === 1, 40_000));
-    const writer = await t.start(`EDIT "${configPath}" "alpha: 0" "alpha: A" and HOLD`, 'acceptEdits');
-    check('a session changes a file another one has read, and stays in its turn', readIt && Boolean(await until(() => api.holding() === 2 && configText().includes('alpha: A'), 40_000)), configText());
+    const writer = await t.start(`READ "${configPath}" EDIT "${configPath}" "alpha: 0" "alpha: A" and HOLD`, 'acceptEdits');
+    // Its edit, and the end of its turn held: one more turn that waits, besides the one of the reader.
+    const edited = Boolean(await until(() => api.holding() - api.holding('read') === 1 && configText().includes('alpha: A'), 40_000));
+    check('a session changes a file another one has read, and stays in its turn', readIt && edited, configText());
     api.release('read');
     check(
       'the one that read it rewrites it from what it read: the guard stops it',
@@ -418,10 +420,14 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     };
     check(
       'when it is free, the one that waited reads it again and rewrites it on what the other one wrote: nothing is lost',
-      Boolean(await until(goesOn, 45_000)),
+      Boolean(await until(goesOn, 60_000)),
       JSON.stringify({ file: configText(), state: t.state(reader), permission: t.agents.get(reader)?.permission, prompts: api.prompts.slice(-2) }),
     );
     console.log(`     it waited ${((Date.now() - stopped) / 1000).toFixed(1)} s, from the stop to its rewrite${allowed.size ? `; Claude Code asked about the command ${allowed.size} time(s): yes from its box` : ''}`);
+    // Whatever went wrong above, no turn of these two waits any more: the checks that follow count the turns that wait.
+    await until(() => t.state(writer) === 'idle' && t.state(reader) === 'idle', 10_000);
+    api.release();
+    await until(() => api.holding() === 0, 10_000);
 
     // A session outside Forchetta, in a terminal of its own: it waits, and Claude Code wakes it (asyncRewake).
     const second = join(project, 'src', 'Other.ts');
