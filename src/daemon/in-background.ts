@@ -53,6 +53,31 @@ function nextFire(response: unknown): number | undefined {
   return num(value);
 }
 
+/** The fields of the answers this list reads: of Monitor its task and how long it lasts, of CronCreate its job. */
+const ANSWER_FIELDS = new Map<string, readonly string[]>([
+  ['Monitor', ['taskId', 'timeoutMs', 'persistent']],
+  ['CronCreate', ['id', 'jobId', 'job_id', 'nextFireAt']],
+]);
+
+/**
+ * What a hook keeps of the answer of a tool, for this list (daemon/server.ts, slimPayload): of Monitor and CronCreate
+ * only the fields above, short; of CronCreate also an answer in words, where it says "job <id>". Nothing of the other
+ * tools: their answers (outputs of commands, files read) are not kept.
+ */
+export function backgroundAnswer(tool: unknown, response: unknown): unknown {
+  const fields = typeof tool === 'string' ? ANSWER_FIELDS.get(tool) : undefined;
+  if (!fields) return undefined;
+  if (typeof response === 'string') return tool === 'CronCreate' ? response.slice(0, 300) : undefined;
+  if (response === null || typeof response !== 'object' || Array.isArray(response)) return undefined;
+  const kept: Record<string, unknown> = {};
+  for (const key of fields) {
+    const value = (response as Record<string, unknown>)[key];
+    if (typeof value === 'string') kept[key] = value.slice(0, 200);
+    else if (typeof value === 'number' || typeof value === 'boolean') kept[key] = value;
+  }
+  return Object.keys(kept).length > 0 ? kept : undefined;
+}
+
 /** The tasks a prompt says are over: its <task-notification> notices with an ending <status>. */
 export function endedTasks(prompt: string): string[] {
   if (!prompt.includes('<task-notification>')) return [];

@@ -14,6 +14,7 @@ import { ownPaths } from './windows-payload.ts';
 import { artifactOf } from '../shared/artifacts.ts';
 import { subagentResultOf } from './subagents.ts';
 import { type RateLimits, rateLimitsOf } from './limits.ts';
+import { backgroundAnswer } from './in-background.ts';
 
 // The HTTP side of the daemon, on 127.0.0.1 only.
 //
@@ -184,8 +185,9 @@ export function slimPayload(raw: unknown): HookPayload | undefined {
     tool_use_id: optionalString(input.tool_use_id),
     subagent_result: input.hook_event_name === 'PostToolUse' ? subagentResultOf(input.tool_name, input.tool_response) : undefined,
     permission_suggestions: input.hook_event_name === 'PermissionRequest' ? input.permission_suggestions : undefined,
-    // The response of the other tools (outputs of commands, files read) is not kept.
-    tool_response: input.hook_event_name === 'PostToolUse' && typeof input.tool_name === 'string' && WRITE_TOOLS.has(input.tool_name) ? input.tool_response : undefined,
+    // The response of the other tools (outputs of commands, files read) is not kept: of Monitor and CronCreate only the
+    // ids and times that the list of what goes on in the background reads (in-background.ts).
+    tool_response: input.hook_event_name !== 'PostToolUse' || typeof input.tool_name !== 'string' ? undefined : WRITE_TOOLS.has(input.tool_name) ? input.tool_response : backgroundAnswer(input.tool_name, input.tool_response),
     artifact: input.hook_event_name === 'PostToolUse' ? artifactOf(input.tool_name, input.tool_input, input.tool_response) : undefined,
   };
 }

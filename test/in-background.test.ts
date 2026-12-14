@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { applyBackgroundHook, endedTasks, IN_BACKGROUND_KEPT } from '../src/daemon/in-background.ts';
+import { applyBackgroundHook, backgroundAnswer, endedTasks, IN_BACKGROUND_KEPT } from '../src/daemon/in-background.ts';
+import { slimPayload } from '../src/daemon/server.ts';
 import { type HookPayload, markEnded, newAgent } from '../src/daemon/state.ts';
 import type { Agent } from '../src/shared/agent.ts';
 
@@ -128,5 +129,40 @@ describe('the list', () => {
   it('a prompt that is not text changes nothing, and breaks nothing', () => {
     const agent = fresh();
     expect(applyBackgroundHook(agent, { hook_event_name: 'UserPromptSubmit', session_id: 's', prompt: 42 as unknown as string }, NOW)).toBe(false);
+  });
+});
+
+describe('from the hook as the daemon reads it (slimPayload)', () => {
+  // The daemon drops the answers of the tools when a hook arrives: of Monitor and CronCreate it keeps what this list
+  // reads, and nothing else.
+  const raw = (tool: string, input: unknown, response: unknown) => ({ hook_event_name: 'PostToolUse', session_id: 's', cwd: '/p/shop', tool_name: tool, tool_input: input, tool_response: response });
+
+  it('a Monitor and a cron job reach the list; the rest of their answers does not', () => {
+    const agent = fresh();
+    const monitor = slimPayload(raw('Monitor', { description: 'errors in deploy.log', command: 'tail -f deploy.log' }, { taskId: 'b499a1twp', timeoutMs: 1_800_000, persistent: false, output: 'the lines it saw' }))!;
+    expect(monitor.tool_response).toEqual({ taskId: 'b499a1twp', timeoutMs: 1_800_000, persistent: false });
+    expect(applyBackgroundHook(agent, monitor, NOW)).toBe(true);
+    const once = slimPayload(raw('CronCreate', { cron: '30 14 9 12 *', prompt: 'remind me', recurring: false }, { id: 'once1', nextFireAt: NOW + 60_000, humanSchedule: 'Dec 9 at 14:30' }))!;
+    expect(once.tool_response).toEqual({ id: 'once1', nextFireAt: NOW + 60_000 });
+    expect(applyBackgroundHook(agent, once, NOW)).toBe(true);
+    // An answer in words: the job is in its text.
+    const words = slimPayload(raw('CronCreate', { cron: '*/5 * * * *', prompt: 'check the deploy' }, 'Scheduled recurring job def67890 (every 5 minutes).'))!;
+    expect(applyBackgroundHook(agent, words, NOW)).toBe(true);
+    expect(agent.inBackground).toEqual([
+      { kind: 'monitor', id: 'b499a1twp', label: 'errors in deploy.log', at: NOW, until: NOW + 1_800_000 },
+      expect.objectContaining({ kind: 'cron', id: 'once1', once: true, until: NOW + 60_000 }),
+      expect.objectContaining({ kind: 'cron', id: 'def67890', label: 'check the deploy' }),
+    ]);
+  });
+
+  it('the answers of the other tools, or of another shape, are not kept', () => {
+    expect(slimPayload(raw('Bash', { command: 'ls' }, { stdout: 'a secret' }))?.tool_response).toBeUndefined();
+    expect(slimPayload(raw('Monitor', { command: 'tail -f x' }, 'Monitoring started'))?.tool_response).toBeUndefined();
+    expect(slimPayload(raw('Monitor', { command: 'tail -f x' }, [{ taskId: 'x' }]))?.tool_response).toBeUndefined();
+    expect(slimPayload(raw('constructor', {}, { id: 'x' }))?.tool_response).toBeUndefined();
+    expect(slimPayload({ ...raw('Monitor', {}, { taskId: 'b1' }), hook_event_name: 'PreToolUse' })?.tool_response).toBeUndefined();
+    // Long values come short.
+    expect(backgroundAnswer('CronCreate', { id: 'x'.repeat(500) })).toEqual({ id: 'x'.repeat(200) });
+    expect(backgroundAnswer('CronCreate', `job abcd1234 ${'y'.repeat(500)}`)).toHaveLength(300);
   });
 });

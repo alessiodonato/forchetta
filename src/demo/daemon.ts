@@ -25,7 +25,7 @@ import { Registry } from '../daemon/registry.ts';
 import { claudeArgs, folderOf, type SpawnExtras, type SpawnResult } from '../daemon/spawn.ts';
 import type { HookPayload } from '../daemon/state.ts';
 import { applySubagentHook, subagentResultOf } from '../daemon/subagents.ts';
-import { applyBackgroundHook } from '../daemon/in-background.ts';
+import { applyBackgroundHook, backgroundAnswer } from '../daemon/in-background.ts';
 import { Moves, spawnInPlace } from '../daemon/moves.ts';
 import { Teams } from '../daemon/teams.ts';
 import { type ClaudeHost, FakeClaude, type PermissionHandle, type SubagentScript, type TeamTools } from './claude.ts';
@@ -629,7 +629,7 @@ function slim(input: Record<string, unknown>): HookPayload {
     tool_use_id: text(input.tool_use_id),
     subagent_result: event === 'PostToolUse' ? subagentResultOf(tool, input.tool_response) : undefined,
     permission_suggestions: event === 'PermissionRequest' ? input.permission_suggestions : undefined,
-    tool_response: event === 'PostToolUse' && tool && ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool) ? input.tool_response : undefined,
+    tool_response: event !== 'PostToolUse' || !tool ? undefined : ['Edit', 'Write', 'MultiEdit', 'NotebookEdit'].includes(tool) ? input.tool_response : backgroundAnswer(tool, input.tool_response),
     artifact: event === 'PostToolUse' ? artifactOf(tool, input.tool_input, input.tool_response) : undefined,
   };
 }
