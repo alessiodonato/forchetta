@@ -1,0 +1,178 @@
+# Each night the newest Claude Code against Forchetta, on macOS and on Windows: the end-to-end test with the real
+# Claude Code and a stand-in for its API (scripts/dev/fake-api.mjs: no account, no secret). When it fails, an issue
+# says so, one for each version of Claude Code, with the label claude-code-compat; one open already gets a comment.
+# By hand too, with the version to try (latest, stable or a number).
+name: Nightly Claude Code
+
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'The version of Claude Code: latest, stable or a number such as 2.1.341'
+        required: false
+        default: latest
+
+permissions:
+  contents: read
+
+# One run at a time: two of them never write the same issue.
+concurrency:
+  group: nightly-claude-code
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    name: End to end on macOS
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version || 'latest' }}
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: tmux
+        run: brew install tmux
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI, the daemon and the page
+        run: pnpm build
+
+      # The installer of Anthropic (https://code.claude.com/docs/en/setup); it does not change the PATH.
+      - name: Install Claude Code
+        run: |
+          set -euo pipefail
+          [[ "$VERSION" =~ ^(latest|stable|[0-9]+\.[0-9]+\.[0-9]+)$ ]] || { echo "not a version of Claude Code: $VERSION" >&2; exit 1; }
+          curl -fsSL https://claude.ai/install.sh | bash -s "$VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Which Claude Code
+        run: |
+          set -euo pipefail
+          echo "macOS: $(claude --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: End to end
+        run: node scripts/dev/posix-e2e.mjs --report e2e-macos.json
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-macos
+          path: e2e-macos.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  windows:
+    name: End to end on Windows
+    runs-on: windows-latest
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      VERSION: ${{ inputs.version || 'latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build the CLI, the daemon and the page
+        run: pnpm build
+
+      - name: Install Claude Code
+        run: |
+          if ($env:VERSION -notmatch '^(latest|stable|\d+\.\d+\.\d+)$') { throw "not a version of Claude Code: $env:VERSION" }
+          & ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:VERSION
+          "$env:USERPROFILE\.local\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
+
+      - name: Which Claude Code
+        run: |
+          $version = claude --version
+          "Windows: $version" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
+
+      - name: End to end, with Git Bash
+        run: node scripts/dev/windows-e2e.mjs --report e2e-windows-git-bash.json
+
+      - name: End to end, without Git Bash
+        if: always()
+        run: |
+          # git stays, its bash goes.
+          Rename-Item 'C:\Program Files\Git\bin\bash.exe' 'bash-away.exe'
+          Rename-Item 'C:\Program Files\Git\usr\bin\bash.exe' 'bash-away.exe'
+          try { node scripts/dev/windows-e2e.mjs --report e2e-windows-powershell.json } finally {
+            Rename-Item 'C:\Program Files\Git\bin\bash-away.exe' 'bash.exe'
+            Rename-Item 'C:\Program Files\Git\usr\bin\bash-away.exe' 'bash.exe'
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: e2e-windows
+          path: e2e-windows-*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Only this job writes, and only issues: one for each version of Claude Code that failed.
+  report:
+    name: An issue when it fails
+    needs: [macos, windows]
+    if: always() && (needs.macos.result == 'failure' || needs.windows.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      MACOS: ${{ needs.macos.result }}
+      WINDOWS: ${{ needs.windows.result }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # No result at all (an installer that failed on both): the issue says so all the same.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          path: reports
+
+      - name: Open the issue, or add to the one open
+        run: node scripts/ci/compat-issue.mjs reports

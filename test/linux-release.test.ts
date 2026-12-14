@@ -99,7 +99,8 @@ describe('the archive for Linux and Windows', () => {
   });
 
   it('the installer checks that workflow, which is the one that signs', () => {
-    expect(readdirSync(FOLDER).sort()).toEqual(['ci.yml', 'linux-archive.yml', 'linux-release.yml']);
+    // The nightly test with the newest Claude Code reads, and writes only issues (test/nightly.test.ts).
+    expect(readdirSync(FOLDER).sort()).toEqual(['ci.yml', 'linux-archive.yml', 'linux-release.yml', 'nightly-claude-code.yml']);
     expect(readFileSync(join(ROOT, 'docs', 'install.sh'), 'utf8')).toContain('--signer-workflow "$REPO/.github/workflows/linux-release.yml" --source-ref "refs/tags/v$version"');
     expect(jobs(release).publish).toContain('actions/attest@');
     // CI reads only, and has no job that signs.
