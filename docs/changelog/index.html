@@ -180,6 +180,23 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.13.5">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.5">0.13.5</a></strong><time datetime="2026-12-14">14 Dec 2026</time></p>
+    <div class="what">
+      <h2>Automations from GitHub start only for the people of the repository</h2>
+      <p>An issue or a pull request opened by an owner, a member or a collaborator of the repository starts its run by itself; one opened by anyone else waits in the queue for <strong>Approve</strong>, with the reason and a notification (in <strong>Edit</strong>, <strong>starts by itself for</strong> lets in also past contributors, or anyone). Each item is read again just before its run: changed since, it waits for your approval; closed or without its label, it leaves the queue. An automation on every new pull request no longer runs on a public repository: one saved before pauses, and says why.</p>
+      <p>Also: the monitors and the cron jobs of a session count among what it leaves going when it moves to another folder. Back on an earlier version, Forchetta counts the items that wait for your approval among the runs that ended, and drops them past 50.</p>
+      <p class="more"><a href="../manual.html#auto">Automations, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/1bbc2b0e2726196831940cdaa5e946e0e8ea9da5"><code>1bbc2b0</code></a><span>Automations: each new item of GitHub is read on its own, and only its people's start by themselves</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/c8ed027bcba836e6ed9a128d1338b12cfc3a2a20"><code>c8ed027</code></a><span>Automations: an item of GitHub is read again just before its run, and waits for your approval if it changed</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/052b80d7c6ace7b3ad661c7f726a5cc94803cbee"><code>052b80d</code></a><span>Automations: every new pull request is not saved for a public repository</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/a4e3e9381bf4cbb11b42fd7a1db97647fa7cc1e8"><code>a4e3e93</code></a><span>Automations: the panel shows what waits for your approval, and who starts a run by themselves</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/85a27f1385160eec98d0c35bb17f86534a979ff0"><code>85a27f1</code></a><span>In background: the answers of Monitor and CronCreate reach the list, only what it reads of them</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.4">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.4">0.13.4</a></strong><time datetime="2026-12-11">11 Dec 2026</time></p>
