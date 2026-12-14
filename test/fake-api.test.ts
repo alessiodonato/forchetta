@@ -88,7 +88,7 @@ describe('a session that waits, as the guard asks, and goes on when the file is 
   const gave = (id: string, text: string): Message => ({ role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: text }] });
   const said = (text: string): Message => ({ role: 'assistant', content: [{ type: 'text', text }] });
 
-  it('reads REWRITE, a named HOLD and ON FREE; a WRITE inside REWRITE is not one', () => {
+  it('reads REWRITE and a named HOLD; a WRITE inside REWRITE is not one', () => {
     expect(commandsOf('READ "/p/c.md" HOLD "read" REWRITE "/p/c.md" "beta: 0" "beta: B"')).toEqual([
       { kind: 'read', file: '/p/c.md' },
       { kind: 'hold', name: 'read' },
@@ -104,6 +104,14 @@ describe('a session that waits, as the guard asks, and goes on when the file is 
     // What follows the last newline, shown as an empty line, is not a line of the file; an empty line before it is.
     expect(lastRead([read('/p/d.md', 'r3'), gave('r3', '     1\ta\n     2\t')], '/p/d.md')).toBe('a\n');
     expect(lastRead([read('/p/d.md', 'r4'), gave('r4', '     1\ta\n     2\t\n     3\t')], '/p/d.md')).toBe('a\n\n');
+    // With a colon too; a Read that gives no lines (unchanged since the last one, an error) says nothing new.
+    expect(lastRead([read('/p/d.md', 'r5'), gave('r5', '1:a: 1\n2:b')], '/p/d.md')).toBe('a: 1\nb\n');
+    const unchanged: Message[] = [...messages, read('/p/c.md', 'r6'), gave('r6', 'File unchanged since last read.')];
+    expect(lastRead(unchanged, '/p/c.md')).toBe('alpha: A\nbeta: 0\n');
+    const failed: Message = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'r7', content: '     1\tnot the file', is_error: true }] };
+    expect(lastRead([read('/p/e.md', 'r7'), failed], '/p/e.md')).toBeUndefined();
+    expect(lastRead([read('/p/e.md', 'r8'), gave('r8', 'File does not exist.')], '/p/e.md')).toBeUndefined();
+    expect(lastRead([read('/p/e.md', 'r9'), gave('r9', '<system-reminder>Warning: the file exists but the contents are empty.</system-reminder>')], '/p/e.md')).toBe('');
   });
 
   it('REWRITE writes the whole file again with a command, from its last read: cat > in Bash, Set-Content in PowerShell', async () => {
@@ -113,6 +121,13 @@ describe('a session that waits, as the guard asks, and goes on when the file is 
     expect((await ask(api, history)).content[0]).toMatchObject({ name: 'Bash', input: { command: "cat > '/p/c.md' <<'EOF'\nalpha: 0\nbeta: B\nEOF" } });
     const power = await ask(api, history, ['Read', 'PowerShell'].map((name) => ({ name, input_schema: { type: 'object' } })));
     expect(power.content[0]).toMatchObject({ name: 'PowerShell', input: { command: "Set-Content -LiteralPath '/p/c.md' -Value @'\nalpha: 0\nbeta: B\n'@" } });
+    // A quote in the path, $& in the new text, a line EOF in the file: each as it is.
+    const odd = "/p/it's.md";
+    const oddText = `READ "${odd}" REWRITE "${odd}" "beta: 0" "beta: $&"`;
+    const oddHistory = [prompt(oddText), read(odd, 'r2'), gave('r2', '     1\tEOF\n     2\tbeta: 0')];
+    expect((await ask(api, oddHistory)).content[0]).toMatchObject({ name: 'Bash', input: { command: "cat > '/p/it'\\''s.md' <<'EOF_'\nEOF\nbeta: $&\nEOF_" } });
+    const oddPower = await ask(api, oddHistory, ['Read', 'PowerShell'].map((name) => ({ name, input_schema: { type: 'object' } })));
+    expect(oddPower.content[0]).toMatchObject({ input: { command: "Set-Content -LiteralPath '/p/it''s.md' -Value @'\nEOF\nbeta: $&\n'@" } });
   });
 
   it('a named HOLD waits before the next tool until its release, once; it does not keep the turn open at its end', async () => {
@@ -131,6 +146,30 @@ describe('a session that waits, as the guard asks, and goes on when the file is 
     expect(api.holding()).toBe(0);
   });
 
+  it('release() lets the named waits go too; release(name) before the wait means it does not wait', async () => {
+    const api = await started();
+    const text = 'READ "/p/c.md" HOLD "first" HOLD "second" REWRITE "/p/c.md" "beta: 0" "beta: B"';
+    const history = [prompt(text), read('/p/c.md', 'r1'), gave('r1', '     1\tbeta: 0')];
+    api.release('second');
+    const next = ask(api, history);
+    await expect.poll(() => api.holding('first')).toBe(1);
+    api.release();
+    expect((await next).content[0]).toMatchObject({ name: 'Bash' });
+    expect(api.holding()).toBe(0);
+  });
+
+  it('a request Claude Code gives up while it waits waits no more', async () => {
+    const api = await started();
+    const text = 'READ "/p/c.md" HOLD "read" REWRITE "/p/c.md" "beta: 0" "beta: B"';
+    const body = JSON.stringify({ model: 'claude-test', messages: [prompt(text), read('/p/c.md', 'r1'), gave('r1', '     1\tbeta: 0')], tools: TOOLS });
+    const gone = new AbortController();
+    const asked = fetch(`${api.url}/v1/messages`, { method: 'POST', body, signal: gone.signal }).catch(() => undefined);
+    await expect.poll(() => api.holding('read')).toBe(1);
+    gone.abort();
+    await asked;
+    await expect.poll(() => api.holding('read')).toBe(0);
+  });
+
   it('ON FREE: what the first prompt said, done when Forchetta says the file is free; not before', async () => {
     const api = await started();
     const plan = 'READ "/p/c.md" ON FREE: READ "/p/c.md" REWRITE "/p/c.md" "beta: 0" "beta: B"';
@@ -139,6 +178,9 @@ describe('a session that waits, as the guard asks, and goes on when the file is 
     const turn = [prompt(plan), read('/p/c.md', 'r1'), gave('r1', '     1\tbeta: 0')];
     expect((await ask(api, turn)).content[0]).toMatchObject({ type: 'text' });
     const notice = prompt('Forchetta: src/c.md is free now ("shop" ended its turn). You can go on.');
+    // Of more files at once, too.
+    const many = prompt('Forchetta: src/c.md and src/d.md are free now ("shop" ended its turn). You can go on.');
+    expect((await ask(api, [...turn, said('done'), many])).content[0]).toMatchObject({ name: 'Read', input: { file_path: '/p/c.md' } });
     expect((await ask(api, [...turn, said('done'), notice])).content[0]).toMatchObject({ name: 'Read', input: { file_path: '/p/c.md' } });
     const again = [...turn, said('done'), notice, read('/p/c.md', 'r2'), gave('r2', '     1\talpha: A\n     2\tbeta: 0')];
     expect((await ask(api, again)).content[0]).toMatchObject({ name: 'Bash', input: { command: "cat > '/p/c.md' <<'EOF'\nalpha: A\nbeta: B\nEOF" } });

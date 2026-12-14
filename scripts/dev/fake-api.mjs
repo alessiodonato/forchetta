@@ -25,7 +25,10 @@ export function commandsOf(text) {
   return found;
 }
 
-/** What the last Read of a file gave, without the numbers of its lines: the file as the session saw it. */
+/**
+ * What the last Read of a file gave, without the numbers of its lines: the file as the session saw it. A Read that
+ * gave no lines (the file unchanged since the last one, an error) says nothing new; undefined when none gave the file.
+ */
 export function lastRead(messages, file) {
   const reads = new Set();
   let found;
@@ -33,20 +36,28 @@ export function lastRead(messages, file) {
     if (!Array.isArray(message.content)) continue;
     for (const part of message.content) {
       if (part.type === 'tool_use' && part.name === 'Read' && part.input?.file_path === file) reads.add(part.id);
-      if (part.type === 'tool_result' && reads.has(part.tool_use_id)) found = part.content;
+      if (part.type === 'tool_result' && reads.has(part.tool_use_id) && !part.is_error) found = fileOf(part.content) ?? found;
     }
   }
-  if (found === undefined) return undefined;
-  const text = typeof found === 'string' ? found : found.filter((one) => one.type === 'text').map((one) => one.text).join('\n');
-  // "     1\talpha: 0", or with an arrow: the lines of the file; what Claude Code adds around them is not.
+  return found;
+}
+
+/** The file in the result of a Read: its numbered lines, or empty when Claude Code says it is; undefined otherwise. */
+function fileOf(content) {
+  const text = typeof content === 'string' ? content : (content ?? []).filter((one) => one.type === 'text').map((one) => one.text).join('\n');
+  // "     1\talpha: 0", "1→alpha: 0" or "1:alpha: 0": the lines of the file; what Claude Code adds around them is not.
   const lines = text.split('\n').flatMap((line) => {
-    const numbered = /^\s*\d+(?:\t|→)(.*)$/.exec(line.replace(/\r$/, ''));
+    const numbered = /^\s*\d+(?:\t|→|:)(.*)$/.exec(line.replace(/\r$/, ''));
     return numbered ? [numbered[1]] : [];
   });
   // The last line shown empty is the end of the last one: Claude Code shows what follows the last newline too.
   if (lines.at(-1) === '') lines.pop();
-  return lines.length > 0 ? `${lines.join('\n')}\n` : '';
+  if (lines.length > 0) return `${lines.join('\n')}\n`;
+  return /contents are empty/.test(text) ? '' : undefined;
 }
+
+/** A word of the shell between single quotes, in Bash or in PowerShell. */
+const quoted = (text, shell) => (shell === 'Bash' ? `'${text.replaceAll("'", "'\\''")}'` : `'${text.replaceAll("'", "''")}'`);
 
 /** The call of a tool for a command, if Claude Code offers that tool. */
 function toolFor(command, names, text, messages) {
@@ -58,11 +69,14 @@ function toolFor(command, names, text, messages) {
   if (command.kind === 'rewrite') {
     const seen = lastRead(messages, command.file);
     if (seen === undefined) return undefined;
-    const content = seen.replace(command.old, command.new);
+    const content = seen.replace(command.old, () => command.new);
+    // The end of the here-document: a word that is no line of the file.
+    let end = 'EOF';
+    while (content.split('\n').includes(end)) end += '_';
     const line =
       shell === 'Bash'
-        ? `cat > '${command.file}' <<'EOF'\n${content}EOF`
-        : `Set-Content -LiteralPath '${command.file}' -Value @'\n${content.replace(/\n$/, '')}\n'@`;
+        ? `cat > ${quoted(command.file, shell)} <<'${end}'\n${content}${end}`
+        : `Set-Content -LiteralPath ${quoted(command.file, shell)} -Value @'\n${content.replace(/\n$/, '')}\n'@`;
     return { name: shell, input: { command: line, description: 'what the test asks' } };
   }
   return { name: shell, input: { command: command.command, description: 'what the test asks' } };
@@ -77,7 +91,15 @@ export function fakeApi() {
   const tools = new Set();
   /** The last requests as they came, to look for a text that Claude Code put anywhere in them. */
   const bodies = [];
-  const wait = (name) => new Promise((go) => waiting.add({ name, go }));
+  /** A turn that waits; when Claude Code gives up the request meanwhile (and asks again), it waits no more. */
+  const wait = (name, res) =>
+    new Promise((go) => {
+      const one = { name, go };
+      waiting.add(one);
+      res.on('close', () => {
+        if (waiting.delete(one)) go();
+      });
+    });
   const server = createServer((req, res) => {
     let body = '';
     req.on('data', (chunk) => (body += chunk));
@@ -104,7 +126,7 @@ export function fakeApi() {
       const text = asked ? textOf(asked) : '';
       // Forchetta says a file is free: what the first prompt said to do then, after ON FREE:.
       const plan = users.map(textOf).find((one) => one.includes('ON FREE:'));
-      const script = plan && !text.includes('ON FREE:') && text.includes('is free now') ? plan.split('ON FREE:')[1] : text.split('ON FREE:')[0];
+      const script = plan && !text.includes('ON FREE:') && /\b(?:is|are) free now\b/.test(text) ? plan.split('ON FREE:')[1] : text.split('ON FREE:')[0];
       const last = users.at(-1);
       // The result of a tool of this turn: not one that came with its prompt.
       const result = last && last !== asked && Array.isArray(last.content) ? last.content.find((part) => part.type === 'tool_result') : undefined;
@@ -124,14 +146,14 @@ export function fakeApi() {
           }
           tool++;
           if (tool === done) {
-            for (const name of before) if (!released.has(name)) await wait(name);
+            for (const name of before) if (!released.has(name)) await wait(name, res);
             use = toolFor(command, names, text, messages);
             break;
           }
           before = [];
         }
       }
-      if (!use && result && /\bHOLD\b(?!\s*")/.test(script)) await wait(undefined);
+      if (!use && result && /\bHOLD\b(?![ \t]*")/.test(script)) await wait(undefined, res);
       const reply = result ? `done: ${JSON.stringify(result.content).slice(0, 400)}` : `You said: ${text.slice(-200)}`;
       const block = use ? { type: 'tool_use', id: `toolu_${Math.random().toString(36).slice(2, 14)}`, name: use.name, input: {} } : { type: 'text', text: '' };
       const delta = use ? { type: 'input_json_delta', partial_json: JSON.stringify(use.input) } : { type: 'text_delta', text: reply };

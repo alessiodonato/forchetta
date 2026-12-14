@@ -13,7 +13,7 @@ export interface FakeApi {
   tools: Set<string>;
   /** Whether a request so far had these words anywhere. */
   seen(words: string): boolean;
-  /** Lets the turns that wait go on: all of them, or those of HOLD "<name>". */
+  /** Lets the turns that wait go on: all of them, or those of HOLD "<name>"; a name let go stays so, also before its wait. */
   release(name?: string): void;
   /** How many turns wait: all of them, or those of HOLD "<name>". */
   holding(name?: string): number;
