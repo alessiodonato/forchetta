@@ -62,6 +62,18 @@ describe('the fake API', () => {
     expect(api.holding()).toBe(0);
   });
 
+  it('a prompt after a tool refused, in the message of its result: a new turn, with its own commands', async () => {
+    const api = await started();
+    const refused: Message = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'The tool use was rejected', is_error: true }, { type: 'text', text: 'READ "/p/c.ts"' }] };
+    const answer = await ask(api, [prompt('WRITE "/p/b.txt"'), call({}), refused]);
+    expect(answer.content[0]).toMatchObject({ type: 'tool_use', name: 'Read', input: { file_path: '/p/c.ts' } });
+    expect(api.prompts).toEqual(['READ "/p/c.ts"']);
+    // What Claude Code adds to a result is not a prompt: the turn goes on.
+    const reminded: Message = { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'toolu_x', content: 'ok' }, { type: 'text', text: '<system-reminder>a file changed</system-reminder>' }] };
+    const next = await ask(api, [prompt('READ "/p/a.ts" READ "/p/b.ts"'), call({}), reminded]);
+    expect(next.content[0]).toMatchObject({ type: 'tool_use', name: 'Read', input: { file_path: '/p/b.ts' } });
+  });
+
   it('a tool that Claude Code does not offer: an answer in words, as before', async () => {
     const api = await started();
     const answer = await ask(api, [prompt('EDIT "/p/a.ts" "a" "b"')], [{ name: 'Bash', input_schema: { type: 'object' } }]);

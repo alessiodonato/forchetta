@@ -49,13 +49,15 @@ export function fakeApi() {
       const names = (ask.tools ?? []).map((tool) => tool.name);
       const textOf = (message) => (typeof message.content === 'string' ? message.content : (message.content ?? []).filter((part) => part.type === 'text').map((part) => part.text).join('\n'));
       const isResult = (message) => Array.isArray(message.content) && message.content.some((part) => part.type === 'tool_result');
+      // Words of the user, not what Claude Code adds: a prompt after a tool refused comes in the message of its result.
+      const ownWords = (message) => typeof message.content === 'string' || (message.content ?? []).some((part) => part.type === 'text' && !part.text.trimStart().startsWith('<system-reminder>'));
       const users = (ask.messages ?? []).filter((message) => message.role === 'user');
-      const last = users.at(-1);
-      const parts = Array.isArray(last?.content) ? last.content : [];
-      const result = parts.find((part) => part.type === 'tool_result');
-      // The prompt of the turn at hand: the last message of the user that is not the result of a tool.
-      const asked = [...users].reverse().find((message) => !isResult(message));
+      // The prompt of the turn at hand: the last message of the user with words of the user.
+      const asked = [...users].reverse().find((message) => !isResult(message) || ownWords(message));
       const text = asked ? textOf(asked) : '';
+      const last = users.at(-1);
+      // The result of a tool of this turn: not one that came with its prompt.
+      const result = last && last !== asked && Array.isArray(last.content) ? last.content.find((part) => part.type === 'tool_result') : undefined;
       // Its tools done so far: the results that came after it.
       const done = asked ? users.slice(users.lastIndexOf(asked) + 1).filter(isResult).length : 0;
       let use;
