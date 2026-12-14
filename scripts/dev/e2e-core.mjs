@@ -304,16 +304,19 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
       await until(() => t.state(a) === 'idle', 10_000);
     }
     check('the box knows the file', Boolean(await until(() => t.agents.get(a)?.filesChanged === 1, 5000)), t.agents.get(a)?.filesChanged);
-    // Then a no from the box: nothing is written, the turn stops there, the box says so, and the next prompt is a turn
-    // as any other. (Claude Code tells the model its own words for a tool refused, not those of the hook: DENIED.)
+    // Then a no from the box, in a session of its own (the screen of this one is looked at again after the daemon comes
+    // back): nothing is written, the turn stops there, the box says so, and the next prompt is a turn as any other.
+    // (Claude Code tells the model its own words for a tool refused, not those of the hook: DENIED.)
+    const n = await t.start('say no to what comes next');
+    await until(() => t.state(n) === 'idle');
     const deniedFile = join(project, 'refused.txt');
-    t.send({ type: 'ask', agentId: a, text: `WRITE "${slashes(deniedFile)}"` });
-    const again = await until(() => t.agents.get(a)?.permission, 45_000);
-    if (again) t.send({ type: 'permission', agentId: a, ticket: again.ticket, behavior: 'deny' });
-    check('a no from the box: nothing is written, and the session waits for you again', Boolean(again) && Boolean(await until(() => t.state(a) === 'idle', 20_000)) && !existsSync(deniedFile), JSON.stringify(again ?? t.state(a)));
-    check('and the box says it', /^Denied/.test(t.agents.get(a)?.permissionOutcome?.text ?? ''), JSON.stringify(t.agents.get(a)?.permissionOutcome));
-    t.send({ type: 'ask', agentId: a, text: 'and now?' });
-    check('the next prompt is a turn as any other', Boolean(await until(() => api.prompts.some((text) => text.includes('and now?')), 45_000)) && Boolean(await until(() => t.state(a) === 'idle', 20_000)), JSON.stringify(api.prompts.slice(-1)));
+    t.send({ type: 'ask', agentId: n, text: `WRITE "${slashes(deniedFile)}"` });
+    const again = await until(() => t.agents.get(n)?.permission, 45_000);
+    if (again) t.send({ type: 'permission', agentId: n, ticket: again.ticket, behavior: 'deny' });
+    check('a no from the box: nothing is written, and the session waits for you again', Boolean(again) && Boolean(await until(() => t.state(n) === 'idle', 20_000)) && !existsSync(deniedFile), JSON.stringify(again ?? t.state(n)));
+    check('and the box says it', /^Denied/.test(t.agents.get(n)?.permissionOutcome?.text ?? ''), JSON.stringify(t.agents.get(n)?.permissionOutcome));
+    t.send({ type: 'ask', agentId: n, text: 'and now?' });
+    check('the next prompt is a turn as any other', Boolean(await until(() => api.prompts.some((text) => text.includes('and now?')), 45_000)) && Boolean(await until(() => t.state(n) === 'idle', 20_000)), JSON.stringify(api.prompts.slice(-1)));
     if (api.seen(DENIED)) console.log('     Claude Code gives the model the words of the hook for a tool refused now');
     return term;
   };
