@@ -152,10 +152,13 @@ export function hookMeta(headers: IncomingHttpHeaders): HookMeta {
 
 const optionalString = (value: unknown): string | undefined => (typeof value === 'string' ? value : undefined);
 
-/** The tools whose response Forchetta keeps: their patch is what the session wrote. */
+/** The tools whose response Forchetta keeps whole: their patch is what the session wrote. */
 const WRITE_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 
-/** The fields Forchetta reads; tool responses and the rest are dropped on arrival. */
+/**
+ * The fields Forchetta reads; the rest is dropped on arrival, and so are the responses of the tools, but for those of
+ * WRITE_TOOLS and the few fields of Monitor and CronCreate that the list of what goes on in the background reads.
+ */
 export function slimPayload(raw: unknown): HookPayload | undefined {
   if (raw === null || typeof raw !== 'object') return undefined;
   const input = raw as Record<string, unknown>;

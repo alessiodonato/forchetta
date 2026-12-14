@@ -39,7 +39,10 @@ export interface HookPayload {
   subagent_result?: SubagentResult;
   /** PermissionRequest: the "always" choices of its dialog. */
   permission_suggestions?: unknown;
-  /** PostToolUse of a write tool only: the patch Claude Code reports (daemon/patches.ts). */
+  /**
+   * PostToolUse of a write tool: the patch Claude Code reports (daemon/patches.ts); of Monitor and CronCreate: only
+   * their task or job and its times (daemon/in-background.ts, backgroundAnswer). Of the other tools: nothing.
+   */
   tool_response?: unknown;
   /** PostToolUse of the Artifact tool: the link and title of what it published or opened, and nothing else. */
   artifact?: Omit<ArtifactLink, 'at'>;
