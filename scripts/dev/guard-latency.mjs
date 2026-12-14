@@ -34,7 +34,15 @@ const port = await new Promise((done) => {
     server.close(() => done(free));
   });
 });
-writeFileSync(join(varDir, 'config.json'), JSON.stringify({ port, arricurdai: [process.execPath, join(root, 'scripts', 'dev', 'fake-arricurdai.mjs')] }));
+// As scripts/dev/sim.sh: a fake claude (`claude agents --json` finds nothing) and a fake arricurdAI, no real program.
+writeFileSync(
+  join(varDir, 'config.json'),
+  JSON.stringify({
+    port,
+    paths: { node: process.execPath, claude: join(root, 'scripts', 'dev', 'fake-claude.sh') },
+    arricurdai: [process.execPath, join(root, 'scripts', 'dev', 'fake-arricurdai.mjs')],
+  }),
+);
 const env = { PATH: process.env.PATH, HOME: home, TMPDIR: process.env.TMPDIR ?? '/tmp', FORCHETTA_VAR: varDir, LANG: 'en_US.UTF-8' };
 const forchetta = (...words) => spawnSync(process.execPath, [join(root, 'dist', 'cli.js'), ...words], { env, encoding: 'utf8', timeout: 60_000 });
 const socketPath = join(varDir, 'hooks.sock');
