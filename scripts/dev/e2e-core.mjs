@@ -528,7 +528,10 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
       removed = forchetta('hooks', 'uninstall', '--yes');
     }
     const left = JSON.parse(readFileSync(settingsFile, 'utf8'));
-    check('hooks uninstall leaves the settings as they were', removed.status === 0 && left.hooks === undefined && left.statusLine.command.includes('mine.js'), `${removed.status}: ${`${removed.stdout}${removed.stderr}`.trim().slice(-200)} | ${JSON.stringify(left).slice(0, 200)}`);
+    // When it fails, the line that says why ("Error: EPERM: … rename …"), not the end of the stack that follows it.
+    const said = `${removed.stdout}${removed.stderr}`.trim();
+    const why = said.split('\n').find((one) => /^\s*(?:[A-Z][A-Za-z]*)?Error\b/.test(one))?.trim() ?? said.slice(-200);
+    check('hooks uninstall leaves the settings as they were', removed.status === 0 && left.hooks === undefined && left.statusLine.command.includes('mine.js'), `${removed.status}: ${why.slice(0, 240)} | ${JSON.stringify(left).slice(0, 200)}`);
   };
 
   return t;
