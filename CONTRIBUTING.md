@@ -47,7 +47,7 @@ FORCHETTA_VAR="$PWD/var/sim" node dist/cli.js daemon stop  # when done
 
 The demo of the website, [forchetta.dev/demo](https://forchetta.dev/demo/), is the page of the app with a daemon that runs in the browser: the real modules of `src/daemon` (sessions, guard, queue of commands, permissions, teams) around a fake tmux and a scripted Claude Code, in `src/demo`. `node scripts/build-demo.mjs` builds it into `docs/demo/`; build it again when you change the page or one of those modules.
 
-The end-to-end test runs the real Claude Code against Forchetta, with a stand-in for its API (`scripts/dev/fake-api.mjs`: no account, no tokens). What it checks on every platform is in `scripts/dev/e2e-core.mjs`. After `pnpm build`:
+The end-to-end test runs the real Claude Code against Forchetta, with a stand-in for its API (`scripts/dev/fake-api.mjs`: no account, no tokens). What it checks on every platform is in `scripts/dev/e2e-core.mjs`: among those checks, the guard from start to end, with a session that rewrites a file from what it read while another one changes it, and that goes on by itself when the file is free, on what the other one wrote. After `pnpm build`:
 
 - macOS or Linux: `node scripts/dev/posix-e2e.mjs`. It takes a home, a data folder in `var/`, a port and a tmux of its own, puts the hooks in that home only, and removes what it made when it ends, also on Ctrl+C.
 - Windows: `node scripts/dev/windows-e2e.mjs`, made for CI. It runs `forchetta setup` in a home of its own, but on the usual port 47821, and it leaves its sessions and that home behind: stop your Forchetta first, or run it on a machine without one.

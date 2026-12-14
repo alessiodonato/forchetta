@@ -384,6 +384,45 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     const after = await t.other(`WRITE "${slashes(shared)}"`);
     check('then the file is free', readFileSync(shared, 'utf8') !== held, after);
 
+    // A session rewrites a whole file from what it read before, while another one has changed it in its turn: the
+    // guard stops it; when the file is free, it reads it again and rewrites it on what the other one wrote. Nothing of
+    // either is lost.
+    const config = join(project, 'src', 'config.md');
+    writeFileSync(config, 'alpha: 0\nbeta: 0\n');
+    const configPath = slashes(config);
+    const configText = () => readFileSync(config, 'utf8');
+    const rewrite = `REWRITE "${configPath}" "beta: 0" "beta: B"`;
+    const reader = await t.start(`READ "${configPath}" HOLD "read" ${rewrite} ON FREE: READ "${configPath}" ${rewrite}`, 'acceptEdits');
+    const readIt = Boolean(await until(() => api.holding('read') === 1, 40_000));
+    const writer = await t.start(`EDIT "${configPath}" "alpha: 0" "alpha: A" and HOLD`, 'acceptEdits');
+    check('a session changes a file another one has read, and stays in its turn', readIt && Boolean(await until(() => api.holding() === 2 && configText().includes('alpha: A'), 40_000)), configText());
+    api.release('read');
+    check(
+      'the one that read it rewrites it from what it read: the guard stops it',
+      Boolean(await until(() => t.agents.get(reader)?.heldBack?.length && t.state(reader) === 'idle', 30_000)) && configText() === 'alpha: A\nbeta: 0\n',
+      JSON.stringify({ state: t.state(reader), heldBack: t.agents.get(reader)?.heldBack, file: configText() }),
+    );
+    const stopped = Date.now();
+    api.release();
+    check('the turn of the other one ends', Boolean(await until(() => t.state(writer) === 'idle')), t.state(writer));
+    const both = () => /alpha: A/.test(configText()) && /beta: B/.test(configText());
+    // Should Claude Code ask you about the command (it does not on a Mac, in "accept edits"), you say yes from its box.
+    const allowed = new Set();
+    const goesOn = () => {
+      const asking = t.agents.get(reader)?.permission;
+      if (asking && !allowed.has(asking.ticket)) {
+        allowed.add(asking.ticket);
+        t.send({ type: 'permission', agentId: reader, ticket: asking.ticket, behavior: 'allow' });
+      }
+      return both() && t.state(reader) === 'idle';
+    };
+    check(
+      'when it is free, the one that waited reads it again and rewrites it on what the other one wrote: nothing is lost',
+      Boolean(await until(goesOn, 45_000)),
+      JSON.stringify({ file: configText(), state: t.state(reader), permission: t.agents.get(reader)?.permission, prompts: api.prompts.slice(-2) }),
+    );
+    console.log(`     it waited ${((Date.now() - stopped) / 1000).toFixed(1)} s, from the stop to its rewrite${allowed.size ? `; Claude Code asked about the command ${allowed.size} time(s): yes from its box` : ''}`);
+
     // A session outside Forchetta, in a terminal of its own: it waits, and Claude Code wakes it (asyncRewake).
     const second = join(project, 'src', 'Other.ts');
     writeFileSync(second, 'first\n');
