@@ -57,7 +57,8 @@ jobs:
       matrix:
         os: [windows-2022, windows-2025, windows-11-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The tests, then the end-to-end test twice: each time also the guard that wakes, the patches, a no from the box.
+    timeout-minutes: 45
     defaults:
       run:
         shell: pwsh
