@@ -1,4 +1,4 @@
-import { isAbsolute, join, relative, resolve } from '../shared/fspath.ts';
+import { dirname, isAbsolute, join, relative, resolve } from '../shared/fspath.ts';
 import type { Agent, GuardHold } from '../shared/agent.ts';
 import { displayName } from '../shared/agent.ts';
 import { pathsText } from '../shared/crew.ts';
@@ -753,7 +753,8 @@ export class Guard {
 
   /**
    * The files other live sessions hold now in a working tree (or a folder), each with its holder, at most `max`: what
-   * a command of this agent could change unseen (daemon/unseen.ts).
+   * a command of this agent could change unseen (daemon/unseen.ts). A file of another working tree under it is not one
+   * of them: a worktree of a member of a team (.claude/worktrees), a repository in a folder that is none.
    */
   heldIn(tree: string, agent: Agent, max: number): { file: string; holder: Agent }[] {
     const found = new Map<string, Agent>();
@@ -762,7 +763,7 @@ export class Guard {
         if (agentId === agent.id) continue;
         for (const file of files.keys()) {
           if (found.size >= max) return [...found].map(([path, holder]) => ({ file: path, holder }));
-          if (found.has(file) || (file !== tree && !file.startsWith(`${tree}/`))) continue;
+          if (found.has(file) || !inside(file, tree) || (this.options.repoOf(dirname(file)) ?? tree) !== tree) continue;
           const holder = this.holderOf(file, agent);
           if (holder) found.set(file, holder);
         }

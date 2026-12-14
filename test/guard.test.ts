@@ -9,6 +9,10 @@ import { MACHINE } from '../src/shared/machine.ts';
 
 const REPO = '/p/shop';
 const OTHER_REPO = '/p/shop-wt';
+/** A worktree of a member of a team, under the repository; and a repository on Windows. */
+const NESTED = `${REPO}/.claude/worktrees/m`;
+const WIN_REPO = 'C:/Users/me/shop';
+const REPOS = [NESTED, REPO, OTHER_REPO, WIN_REPO];
 
 function setup(options: { files?: boolean; git?: boolean } = {}) {
   let now = 1_000_000;
@@ -18,7 +22,7 @@ function setup(options: { files?: boolean; git?: boolean } = {}) {
   const writes = new Map<string, Array<{ path: string; at: number; repo?: string }>>();
   const guard = new Guard({
     agents: () => agents,
-    repoOf: (dir) => (dir === REPO || dir.startsWith(`${REPO}/`) ? REPO : dir === OTHER_REPO || dir.startsWith(`${OTHER_REPO}/`) ? OTHER_REPO : undefined),
+    repoOf: (dir) => REPOS.find((repo) => dir === repo || dir.startsWith(`${repo}/`)),
     writesOf: (id) => writes.get(id) ?? [],
     enabled: () => ({ files: options.files ?? true, git: options.git ?? true }),
     touch: (agent) => touched.push(agent.id),
@@ -466,6 +470,42 @@ describe('what a command could change unseen (the measurement of daemon/unseen.t
     alpha.state = 'idle';
     t.advance(HOLD_AFTER_TURN_MS + 1);
     expect(t.guard.heldIn(REPO, beta, 10)).toEqual([]);
+  });
+
+  it('heldIn: also a write let through that has not run yet; not the files of another working tree under the folder', () => {
+    const t = setup();
+    const alpha = t.add('alpha');
+    const beta = t.add('beta');
+    const member = t.add('member', NESTED);
+    expect(t.edit(alpha, `${REPO}/src/claimed.ts`, 'toolu_c')).toBeUndefined();
+    t.write(member, `${NESTED}/src/a.ts`);
+    expect(t.guard.heldIn(REPO, beta, 10).map((one) => [one.file, one.holder.id])).toEqual([[`${REPO}/src/claimed.ts`, 'alpha']]);
+    expect(t.guard.heldIn(NESTED, beta, 10).map((one) => one.file)).toEqual([`${NESTED}/src/a.ts`]);
+  });
+
+  it('heldIn in a folder that is no repository: its own files, not those of a repository under it; / and Windows', () => {
+    const t = setup();
+    const alpha = t.add('alpha', '/p');
+    const beta = t.add('beta', '/p');
+    t.write(alpha, '/p/notes.txt');
+    t.write(alpha, `${REPO}/src/a.ts`);
+    t.write(alpha, `${WIN_REPO}/src/b.ts`);
+    expect(t.guard.heldIn('/p', beta, 10).map((one) => one.file)).toEqual(['/p/notes.txt']);
+    expect(t.guard.heldIn('/', beta, 10).map((one) => one.file)).toEqual(['/p/notes.txt']);
+    expect(t.guard.heldIn(WIN_REPO, beta, 10).map((one) => one.file)).toEqual([`${WIN_REPO}/src/b.ts`]);
+  });
+
+  it('wroteSince: the write of a session you let through on a file another one holds', () => {
+    const t = setup();
+    const alpha = t.add('alpha');
+    const beta = t.add('beta');
+    t.write(alpha, `${REPO}/src/a.ts`);
+    const since = t.advance(1000);
+    expect(t.edit(beta, `${REPO}/src/a.ts`, 'toolu_1')?.decision).toBe('deny');
+    expect(t.guard.wroteSince(`${REPO}/src/a.ts`, since)).toBe(false);
+    expect(t.guard.letThrough('beta', `${REPO}/src/a.ts`)).toBe(true);
+    expect(t.edit(beta, `${REPO}/src/a.ts`, 'toolu_2')).toBeUndefined();
+    expect(t.guard.wroteSince(`${REPO}/src/a.ts`, since)).toBe(true);
   });
 
   it('wroteSince: a write seen since a time, by anyone, or one let through that has not run yet', () => {
