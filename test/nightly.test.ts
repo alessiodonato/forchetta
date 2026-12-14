@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { bodyOf, failuresOf, LABEL, readResults, report, titleOf, versionOf } from '../scripts/ci/compat-issue.mjs';
+import { BODY_MAX, bodyOf, failuresOf, LABEL, readResults, report, titleOf, versionOf } from '../scripts/ci/compat-issue.mjs';
 import { ROOT } from '../src/shared/paths.ts';
 import { tempDir } from './helpers.ts';
 
@@ -39,8 +39,8 @@ describe('the nightly workflow', () => {
     expect(uses.length).toBeGreaterThan(0);
     for (const line of uses) expect(line).toMatch(/uses: [\w-]+\/[\w-]+@[0-9a-f]{40} # v\d/);
     expect(code.filter((line) => line.includes('actions/checkout@')).length).toBe(code.filter((line) => line.includes('persist-credentials: false')).length);
-    // ${{ }} only where a value goes, never in the lines of a script.
-    for (const line of code.filter((one) => one.includes('${{'))) expect(line).toMatch(/^ +(?:VERSION|GH_TOKEN|REPO|RUN|MACOS|WINDOWS): \$\{\{/);
+    // ${{ }} only where a value goes (a condition of a job is one), never in the lines of a script.
+    for (const line of code.filter((one) => one.includes('${{'))) expect(line).toMatch(/^ +(?:if|VERSION|GH_TOKEN|REPO|RUN|MACOS|WINDOWS): \$\{\{/);
     for (const line of code.filter((one) => /^\s+run: /.test(one))) expect(line).not.toContain('${{');
   });
 
@@ -50,8 +50,14 @@ describe('the nightly workflow', () => {
     expect(macos).toContain('runs-on: macos-latest');
     expect(macos).toContain('curl -fsSL https://claude.ai/install.sh | bash -s "$VERSION"');
     expect(macos).toContain('"$HOME/.local/bin" >> "$GITHUB_PATH"');
-    expect(macos).toMatch(/claude --version.*GITHUB_STEP_SUMMARY/);
+    // The version in a variable first: with no claude, the step fails.
+    expect(macos).toContain('version=$(claude --version)');
+    expect(macos).toContain('echo "macOS: $version" | tee -a "$GITHUB_STEP_SUMMARY"');
     expect(macos).toContain('node scripts/dev/posix-e2e.mjs --report e2e-macos.json');
+    // A test that hangs fails within its step, before the job ends: in time for the issue.
+    expect(macos).toMatch(/timeout-minutes: 25\n\s+run: node scripts\/dev\/posix-e2e\.mjs/);
+    expect(windows.match(/timeout-minutes: 20\n\s+run: /g)).toHaveLength(2);
+    expect(Number(/timeout-minutes: (\d+)/.exec(windows)![1])).toBeGreaterThan(2 + 20 + 20 + 10);
     expect(windows).toContain('runs-on: windows-latest');
     expect(windows).toContain('& ([scriptblock]::Create((irm https://claude.ai/install.ps1))) $env:VERSION');
     expect(windows).toContain('$env:GITHUB_PATH');
@@ -63,11 +69,13 @@ describe('the nightly workflow', () => {
     expect(windows).toContain("-notmatch '^(latest|stable|\\d+\\.\\d+\\.\\d+)$'");
   });
 
-  it('the issue only when a test failed, from its results', () => {
+  it('the issue when a job did not end well (failed, or past its time), not when the run is cancelled by hand', () => {
     const last = job('report');
     expect(last).toContain('needs: [macos, windows]');
-    expect(last).toContain("if: always() && (needs.macos.result == 'failure' || needs.windows.result == 'failure')");
+    expect(last).toContain("if: ${{ !cancelled() && (needs.macos.result != 'success' || needs.windows.result != 'success') }}");
     expect(last).toContain('node scripts/ci/compat-issue.mjs reports');
+    // No result at all: the download does not stop it.
+    expect(last).toMatch(/download-artifact@[0-9a-f]{40} # v[\d.]+\n\s+continue-on-error: true/);
   });
 });
 
@@ -122,11 +130,43 @@ describe('the issue of a version that fails', () => {
     expect(calls[2]!.input).toMatch(/^It fails again with Claude Code 2\.1\.341: https/);
   });
 
-  it('two versions (an update between two jobs): two issues; a job that failed with no result: unknown', () => {
+  it('two versions (an update between the two jobs): two issues, each with its platform', () => {
     const { gh, calls } = fakeGh();
-    const done = report({ results: [failed('macos', '2.1.342 (Claude Code)')], jobs: { macos: 'failure', windows: 'failure' }, run, repo: 'o/r', gh });
-    expect(done.map((one) => one.version)).toEqual(['2.1.342', 'unknown']);
-    expect(calls.filter((call) => call.args[1] === 'create' && call.args[0] === 'issue').map((call) => call.input)).toEqual([expect.stringContaining('### macos'), expect.stringContaining('the job of windows failed before or after its test')]);
+    const done = report({ results: [failed('macos', '2.1.342 (Claude Code)'), failed('windows', '2.1.341 (Claude Code)')], jobs: { macos: 'failure', windows: 'failure' }, run, repo: 'o/r', gh });
+    expect(done.map((one) => one.version)).toEqual(['2.1.342', '2.1.341']);
+    const created = calls.filter((call) => call.args[0] === 'issue' && call.args[1] === 'create');
+    expect(created.map((call) => call.args[call.args.indexOf('--title') + 1])).toEqual(['Claude Code 2.1.342: the nightly end-to-end test fails', 'Claude Code 2.1.341: the nightly end-to-end test fails']);
+    expect(created.map((call) => [call.input!.includes('### macos'), call.input!.includes('### windows')])).toEqual([
+      [true, false],
+      [false, true],
+    ]);
+  });
+
+  it('jobs that failed with no result, or ended past their time: one issue for "unknown"', () => {
+    const { gh, calls } = fakeGh();
+    const done = report({ results: [], jobs: { macos: 'cancelled', windows: 'failure' }, run, repo: 'o/r', gh });
+    expect(done).toEqual([{ version: 'unknown', created: 'Claude Code unknown: the nightly end-to-end test fails' }]);
+    const body = calls.at(-1)!.input!;
+    expect(body).toContain('the job of macos failed before or after its test');
+    expect(body).toContain('the job of windows failed before or after its test');
+    // A job that did not fail is not named.
+    expect(failuresOf([], { macos: 'success', windows: 'skipped' }).size).toBe(0);
+  });
+
+  it('never longer than GitHub takes: the logs go first, then the rest is cut; a check of many lines in one', () => {
+    const many = (platform: string) => failed(platform, '2.1.341 (Claude Code)', { failed: Array.from({ length: 61 }, (_, n) => `check ${n} — ${'d'.repeat(400)}`), log: Array.from({ length: 60 }, () => 'l'.repeat(300)).join('\n') });
+    const entries = failuresOf([many('macos'), many('windows'), many('windows')], {}).get('2.1.341')!;
+    const body = bodyOf('2.1.341', entries, run);
+    expect(body.length).toBeLessThanOrEqual(BODY_MAX);
+    expect(body).toContain('The logs are in the run, too long for here.');
+    expect(body).toContain('- and 21 more: see the run');
+    const huge = bodyOf('2.1.341', Array.from({ length: 12 }, () => entries[0]!), run);
+    expect(huge.length).toBeLessThanOrEqual(BODY_MAX);
+    expect(huge).toMatch(/… cut short: the rest is in the run\.\n$/);
+    // A stack or an output of several lines: one line of the list, nothing that starts a heading or a fence.
+    const stack = bodyOf('2.1.341', [{ where: 'macos', failed: ['the test itself — Error: no\n    at x (y.mjs:1)\n\n# not a heading\n~~~'], log: '' }], run);
+    expect(stack).toContain('- the test itself — Error: no at x (y.mjs:1) # not a heading ~~~\n');
+    expect(stack.split('\n').filter((line) => /^(#|~~~)/.test(line))).toEqual(['### macos']);
   });
 
   it('a gh that fails stops it, and says why', () => {

@@ -12,9 +12,12 @@ import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const LABEL = 'claude-code-compat';
-/** Lines of the log of the daemon in an issue, and their length at most. */
+/** Lines of the log of the daemon in an issue, and their length at most; checks named, at most, for each test. */
 const LOG_LINES = 60;
 const LINE_MAX = 300;
+const CHECKS_MAX = 40;
+/** GitHub takes 65 536 characters at most in an issue or a comment: past it, gh fails and nothing is said. */
+export const BODY_MAX = 60_000;
 
 /** The version in what `claude --version` prints ("2.1.341 (Claude Code)"); "unknown" when there is none. */
 export const versionOf = (text) => /\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/.exec(String(text ?? ''))?.[0] ?? 'unknown';
@@ -53,7 +56,8 @@ export function failuresOf(results, jobs) {
     add(versionOf(result.claude), { where: `${result.platform ?? '?'} ${result.arch ?? ''}`.trim(), file: result.file, failed: result.failed ?? [], log: result.log ?? '' });
   }
   for (const [job, outcome] of Object.entries(jobs)) {
-    if (outcome !== 'failure') continue;
+    // Cancelled: past its time (a run cancelled by hand does not get here, see the workflow).
+    if (outcome !== 'failure' && outcome !== 'cancelled') continue;
     const its = results.filter((result) => result.platform === job);
     if (its.some((result) => result.ok === false)) continue;
     add(versionOf(its[0]?.claude), { where: job, failed: [`the job of ${job} failed before or after its test: see the run`], log: '' });
@@ -61,20 +65,29 @@ export function failuresOf(results, jobs) {
   return byVersion;
 }
 
-/** What an issue, or a comment on it, says of a version. */
+const short = (line) => (line.length > LINE_MAX ? `${line.slice(0, LINE_MAX)}…` : line);
+
+/**
+ * What an issue, or a comment on it, says of a version. Each check that failed in one line (a stack, an output of
+ * several lines would break the list); never more than GitHub takes: the logs go first, then the rest is cut.
+ */
 export function bodyOf(version, entries, run, again = false) {
-  const parts = [again ? `It fails again with Claude Code ${version}: ${run}` : `The nightly end-to-end test of Forchetta fails with Claude Code ${version}.\n\nRun: ${run}`];
-  for (const entry of entries) {
-    parts.push(`### ${entry.where}${entry.file ? ` (${entry.file})` : ''}\n\n${entry.failed.map((line) => `- ${line}`).join('\n') || '- no check named'}`);
-    const log = entry.log
-      .split('\n')
-      .slice(-LOG_LINES)
-      .map((line) => (line.length > LINE_MAX ? `${line.slice(0, LINE_MAX)}…` : line))
-      .join('\n')
-      .trim();
-    if (log) parts.push(`<details><summary>The end of the log of the daemon</summary>\n\n~~~text\n${log.replaceAll('~~~', '~ ~ ~')}\n~~~\n\n</details>`);
-  }
-  return `${parts.join('\n\n')}\n`;
+  const head = again ? `It fails again with Claude Code ${version}: ${run}` : `The nightly end-to-end test of Forchetta fails with Claude Code ${version}.\n\nRun: ${run}`;
+  const sections = (withLogs) => {
+    const parts = [head];
+    for (const entry of entries) {
+      const checks = entry.failed.slice(0, CHECKS_MAX).map((line) => `- ${short(String(line).replace(/\s+/g, ' ').trim())}`);
+      if (entry.failed.length > CHECKS_MAX) checks.push(`- and ${entry.failed.length - CHECKS_MAX} more: see the run`);
+      parts.push(`### ${entry.where}${entry.file ? ` (${entry.file})` : ''}\n\n${checks.join('\n') || '- no check named'}`);
+      const log = withLogs ? entry.log.split('\n').slice(-LOG_LINES).map(short).join('\n').trim() : '';
+      if (log) parts.push(`<details><summary>The end of the log of the daemon</summary>\n\n~~~text\n${log.replaceAll('~~~', '~ ~ ~')}\n~~~\n\n</details>`);
+    }
+    return `${parts.join('\n\n')}\n`;
+  };
+  const whole = sections(true);
+  if (whole.length <= BODY_MAX) return whole;
+  const checks = sections(false);
+  return checks.length <= BODY_MAX ? `${checks}\nThe logs are in the run, too long for here.\n` : `${checks.slice(0, BODY_MAX - 80)}\n\n… cut short: the rest is in the run.\n`;
 }
 
 /**

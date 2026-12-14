@@ -64,11 +64,15 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Which Claude Code
+        timeout-minutes: 2
         run: |
           set -euo pipefail
-          echo "macOS: $(claude --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+          version=$(claude --version)
+          echo "macOS: $version" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # A test that hangs fails here, in time for the issue, not at the end of the job.
       - name: End to end
+        timeout-minutes: 25
         run: node scripts/dev/posix-e2e.mjs --report e2e-macos.json
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -82,7 +86,7 @@ jobs:
   windows:
     name: End to end on Windows
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -113,15 +117,18 @@ jobs:
           "$env:USERPROFILE\.local\bin" | Out-File -Append -Encoding utf8 $env:GITHUB_PATH
 
       - name: Which Claude Code
+        timeout-minutes: 2
         run: |
           $version = claude --version
           "Windows: $version" | Tee-Object -Append -FilePath $env:GITHUB_STEP_SUMMARY
 
       - name: End to end, with Git Bash
+        timeout-minutes: 20
         run: node scripts/dev/windows-e2e.mjs --report e2e-windows-git-bash.json
 
       - name: End to end, without Git Bash
         if: always()
+        timeout-minutes: 20
         run: |
           # git stays, its bash goes.
           Rename-Item 'C:\Program Files\Git\bin\bash.exe' 'bash-away.exe'
@@ -143,7 +150,8 @@ jobs:
   report:
     name: An issue when it fails
     needs: [macos, windows]
-    if: always() && (needs.macos.result == 'failure' || needs.windows.result == 'failure')
+    # A job past its time ends cancelled; a run cancelled by hand is not a failure of Claude Code.
+    if: ${{ !cancelled() && (needs.macos.result != 'success' || needs.windows.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

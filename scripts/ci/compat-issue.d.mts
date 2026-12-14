@@ -17,6 +17,7 @@ export interface Entry {
 export type Gh = (args: string[], input?: string) => { status: number | null; stdout: string; stderr: string };
 
 export const LABEL: string;
+export const BODY_MAX: number;
 export function versionOf(text: string | undefined): string;
 export function titleOf(version: string): string;
 export function readResults(folder: string): Result[];
