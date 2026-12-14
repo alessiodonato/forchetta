@@ -21,7 +21,7 @@ import { QuickPrompts } from './prompts.ts';
 import { SelectionReader } from './selection.ts';
 import { Commander } from './commands.ts';
 import { Attention } from './attention.ts';
-import { Conflicts, shellWrittenFiles, writtenFile } from './conflicts.ts';
+import { Conflicts, shellFiles, shellWrittenFiles, writtenFile } from './conflicts.ts';
 import { type GuardDecision, Guard, hookOutput, otherName, parseStatus } from './guard.ts';
 import { GuardStats } from './guard-stats.ts';
 import { Unseen } from './unseen.ts';
@@ -231,6 +231,18 @@ function main(): void {
   /** The guard for a session: var/config.json, then what its repository says. */
   const guardFor = (agent: Agent): GuardParts => ({ ...config.guard, ...repoConfig.guard(rootOf(agent.cwd)) });
   let guard: Guard | undefined;
+  // How often a command changes a file another session holds with no write seen: a measurement (daemon/unseen.ts). It
+  // never stands in the way of the guard or of a hook: an error of it is said once in the log, and nothing else.
+  let unseen: Unseen | undefined;
+  let unseenFailed = false;
+  const measure = (run: () => void): void => {
+    try {
+      run();
+    } catch (error) {
+      if (!unseenFailed) log(`guard (measure): ${String(error)}`, 'warn');
+      unseenFailed = true;
+    }
+  };
   // What each session read and what the others changed since (daemon/coherence.ts), for the notes of the guard.
   const coherence = new Coherence();
   // The sessions outside the terminals of Forchetta, told by their Stop hook that a file is free (daemon/wakes.ts).
@@ -364,6 +376,7 @@ function main(): void {
       scheduled?.agentChanged(agent);
       if (agent.state === 'ended' && agent.conflicts) updateConflicts();
       if (agent.state === 'ended') guard?.ended(agent);
+      if (agent.state === 'ended') measure(() => unseen?.ended(agent));
       if (agent.state === 'ended' && !endedInLedger.has(agent.id)) {
         endedInLedger.add(agent.id);
         ledger.cost(agent, who(agent));
@@ -460,23 +473,33 @@ function main(): void {
       return text === undefined ? undefined : parseStatus(text, repo);
     },
   });
-  // How often a command changes a file another session holds with no write seen: a measurement (daemon/unseen.ts).
-  const unseen = new Unseen({
+  unseen = new Unseen({
     held: (tree, agent, max) => guard?.heldIn(tree, agent, max) ?? [],
     stat: (file) => {
       try {
-        const info = statSync(file);
-        return { size: info.size, mtimeMs: info.mtimeMs };
+        // A folder (the target of cp or mv) is no file: what is added in it is not a change of it.
+        const info = statSync(file, { throwIfNoEntry: false });
+        return info?.isFile() ? { size: info.size, mtimeMs: info.mtimeMs } : undefined;
       } catch {
         return undefined;
       }
     },
     wroteSince: (file, since) => guard?.wroteSince(file, since) ?? false,
+    lineWrites: (agent, payload) => {
+      const line = shellLine(payload);
+      const base = agent.cwd ?? payload.cwd;
+      const within = rootOf(base);
+      return line === undefined || !base || !within ? [] : shellFiles(line, base, within);
+    },
+    busy: (tree) => {
+      for (const other of registry.agents.values()) if (other.state !== 'ended' && other.backgroundShell && rootOf(other.cwd) === tree) return true;
+      return false;
+    },
     treeOf: (agent) => rootOf(agent.cwd),
-    count: (kind) => guardStats.count(kind),
+    count: (kind, n) => guardStats.count(kind, n),
     log: (line) => log(line),
     nameOf: (agent) => agent.name ?? displayName(agent),
-    later: (run, ms) => void setTimeout(run, ms).unref(),
+    later: (run, ms) => void setTimeout(() => measure(run), ms).unref(),
   });
   const servers = new Servers({
     agents: () => registry.agents.values(),
@@ -1152,7 +1175,7 @@ function main(): void {
       if (stop?.decision === 'deny' && stop !== first) guard?.stopped(agent, payload);
       // A command that goes now, or that is asked to you: at work in its folder; when it goes, what the files other
       // sessions hold are like before it runs (daemon/unseen.ts).
-      if (stop?.decision !== 'deny' && guardFor(agent).files) unseen.before(agent, payload, stop?.decision === 'ask');
+      if (stop?.decision !== 'deny' && guardFor(agent).files) measure(() => unseen?.before(agent, payload, stop?.decision === 'ask'));
       if (stop?.decision) {
         log(`guard: ${stop.decision} for ${name} (${payload.tool_name})`);
         if (stop.decision === 'deny' || stop.decision === 'ask') ledger.append({ t: Date.now(), kind: 'guard', decision: stop.decision, ...(payload.tool_name ? { tool: payload.tool_name } : {}), ...who(agent) });
@@ -1245,7 +1268,7 @@ function main(): void {
         }
       }
       guard?.hook(agent, payload);
-      unseen.hook(agent, payload);
+      measure(() => unseen?.hook(agent, payload));
       for (const file of files) conflicts.wrote(agent.id, file);
       if (files.length > 0) {
         updateConflicts();
