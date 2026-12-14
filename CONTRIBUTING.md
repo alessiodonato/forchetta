@@ -7,6 +7,8 @@ Thanks for wanting to help. Forchetta is a young project with one maintainer, so
 - **Want to write code?** Issues labeled [good first issue](https://github.com/alessiodonato/forchetta/labels/good%20first%20issue) are a good place to start.
 - **Found a security problem?** Don't open an issue: see [SECURITY.md](SECURITY.md).
 
+Everyone who takes part, in issues, discussions and pull requests, follows the [code of conduct](CODE_OF_CONDUCT.md).
+
 ## Set up
 
 You need macOS 12 or later, Node.js 22 or later, pnpm, tmux (`brew install tmux`) and the Xcode Command Line Tools. On Windows: Node.js 22 or later, pnpm and git (`pnpm build`, then `node dist/cli.js setup`). On Linux, or in WSL 2: Node.js 22 or later, pnpm, tmux 3.2 or later, and `build-essential` with `python3`, since `pnpm install` compiles node-pty there; there is no app to build, and `bin/forchetta open` opens the page. In WSL, clone into your home, not under `/mnt/c`.
