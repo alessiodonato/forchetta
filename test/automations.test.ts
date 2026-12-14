@@ -1413,6 +1413,40 @@ describe('GitHub: what starts a run by itself, and who', () => {
     await w.automations.tick();
     expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'held']);
   });
+
+  /** Saved before: pull requests of someone else in the queue of "reviews", each read again before its run. */
+  const eveQueue = (name: string, numbers: number[]) => {
+    const pr = (n: number) => ({ id: randomUUID(), label: `#${n} Page ${n}`, fields: { number: String(n), title: `Page ${n}`, url: `https://github.com/acme/shop/pull/${n}`, branch: `page-${n}` }, source: 'github', status: 'waiting', addedAt: new Date(2026, 10, 23, 7, 0).getTime(), number: n });
+    const legacy = legacyFile(name, { trigger: { kind: 'github', what: 'prs', label: 'Forchetta' }, seen: numbers, items: numbers.map(pr) });
+    const gh = fakeGh();
+    for (const n of numbers) gh.items.set(`repos/acme/shop/pulls/${n}`, restJson({ number: n, title: `Page ${n}`, html_url: `https://github.com/acme/shop/pull/${n}`, user: { login: 'eve' }, author_association: 'NONE' }));
+    return { ...legacy, gh };
+  };
+  /** Each read of an item takes 15 s: two of them in the time of a tick. */
+  const slowReads = (w: ReturnType<typeof world>, gh: ReturnType<typeof fakeGh>): void => {
+    const run = gh.run;
+    gh.run = async (args, cwd) => {
+      if (args[0] === 'api') w.clock.now += 15_000;
+      return run(args, cwd);
+    };
+  };
+
+  it('past the time of a tick, each automation still tries its next item: a slow gh holds up no other queue', async () => {
+    const { file, id, gh } = eveQueue('slow-first.json', [4, 5, 6]);
+    const w = world({ gh, file });
+    // While the plan is busy nothing starts; then one tick, where the reads of "reviews" take all of its time.
+    busy(w);
+    const fixes = await saved(w, queueInput({ cwd: '/Users/you/site' }));
+    w.automations.act(fixes, 'add', { text: 'APP-1' });
+    await w.automations.tick();
+    expect(w.crews.list()).toEqual([]);
+    slowReads(w, gh);
+    w.setLimits(undefined);
+    await w.automations.tick();
+    expect(w.automations.get(id)!.items.map((item) => item.status)).toEqual(['held', 'held', 'waiting']);
+    // "fixes" comes after it in the list, past the time of the tick: it still tried APP-1, and APP-1 started.
+    expect(w.runOf(fixes)).toMatchObject({ label: 'APP-1' });
+  });
 });
 
 describe('a team stopped', () => {
