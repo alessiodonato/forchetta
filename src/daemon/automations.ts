@@ -146,6 +146,11 @@ export class Automations {
   private readonly rereadAt = new Map<string, { at: number; error: string }>();
   /** The automations paused at the start whose repository gh was asked about once (checkPaused). */
   private readonly pausedChecked = new Set<string>();
+  /**
+   * By automation, its items of GitHub held, or out of the queue, one after another before their run: how many were
+   * read, and those held. A slow gh reads them over several looks; one notice tells them, when their group ends.
+   */
+  private readonly heldGroups = new Map<string, { reads: number; held: AutoItem[] }>();
 
   constructor(private readonly deps: AutomationsDeps) {
     this.bornAt = this.now();
@@ -287,6 +292,8 @@ export class Automations {
     for (const item of auto.items) if (item.crewId && this.deps.crews.get(item.crewId)?.endedAt) this.deps.crews.archive(item.crewId);
     this.automations = this.automations.filter((candidate) => candidate !== auto);
     this.notPublic.delete(auto.id);
+    // Gone: what it held is not told.
+    this.heldGroups.delete(auto.id);
     this.deps.log(`automation "${auto.name}" deleted`);
     this.changed();
     return { ok: true };
@@ -482,25 +489,35 @@ export class Automations {
       for (const auto of [...this.automations]) {
         if (!this.automations.includes(auto)) continue;
         if (auto.paused) this.checkPaused(auto);
-        if (auto.paused) continue;
+        // Paused: the items held one after another until now are told. (A run starts only in the loop below, and that
+        // ends their group there.)
+        if (auto.paused) {
+          this.tellHeld(auto);
+          continue;
+        }
         this.feed(auto, this.now());
         if (auto.items.some((item) => item.status === 'running')) continue;
         // An item of GitHub held, or out of the queue, before its run: the next one, in the same look (a queue from
-        // before an update goes in minutes, not one item each look); then one notice for those held.
-        let held = 0;
-        let first: string | undefined;
-        for (let n = 0; n < READS_MAX && (n === 0 || this.now() < until); n++) {
+        // before an update goes in minutes, not one item each look). Past the time of the tick, the next looks go on
+        // with them; the notice for those held waits for the end of the group, or for READS_MAX of them read.
+        const group = this.heldGroups.get(auto.id) ?? { reads: 0, held: [] };
+        this.heldGroups.set(auto.id, group);
+        let more = false;
+        for (let n = 0; group.reads < READS_MAX; n++) {
           const next = auto.items.find((item) => item.status === 'waiting');
           if (!next || this.waitReason(auto, this.now())) break;
-          await this.start(auto, next, this.now());
-          if (next.status === 'held') {
-            held += 1;
-            first ??= `"${next.label}": ${next.note ?? ''}`;
+          if (n > 0 && this.now() >= until) {
+            more = true;
+            break;
           }
+          await this.start(auto, next, this.now());
+          group.reads += 1;
+          // Approved meanwhile and held again: one item, counted once.
+          if (next.status === 'held' && !group.held.includes(next)) group.held.push(next);
           const out = next.status === 'held' || (next.status === 'cancelled' && next.startedAt === undefined);
           if (!out || auto.paused || !this.automations.includes(auto)) break;
         }
-        if (held > 0) this.notifyHeld(auto, held, first);
+        if (!more) this.tellHeld(auto);
       }
     } catch (error) {
       this.deps.log(`automations: ${String(error)}`, 'error');
@@ -696,6 +713,19 @@ export class Automations {
     const body = [first ? `${first}${stopped > 1 ? `, and ${stopped - 1} more` : ''}.` : '', left].filter(Boolean).join(' ');
     const title = stopped > 0 ? `${auto.name}: ${total} ${total === 1 ? 'waits' : 'wait'} for your approval` : `${auto.name}: ${out.length} left out of the queue`;
     this.deps.notify({ agentId: auto.id, kind: 'held', title, body });
+  }
+
+  /**
+   * A group of items held one after another before their run has ended (look): one notice for those still held, not
+   * approved, taken out or out of the queue since, named by the first of them.
+   */
+  private tellHeld(auto: Automation): void {
+    const group = this.heldGroups.get(auto.id);
+    if (!group) return;
+    this.heldGroups.delete(auto.id);
+    const still = group.held.filter((item) => item.status === 'held' && auto.items.includes(item));
+    const first = still[0];
+    if (first) this.notifyHeld(auto, still.length, `"${first.label}": ${first.note ?? ''}`);
   }
 
   /**

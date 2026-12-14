@@ -1393,7 +1393,7 @@ describe('GitHub: what starts a run by itself, and who', () => {
     expect(w.runOf(id)).toMatchObject({ label: '#4 New checkout' });
   });
 
-  it('one item after another held before its run: gh reads the next one only for the time of a tick', async () => {
+  it('one item after another held before its run: gh reads the next one only for the time of a tick; one notice at the end', async () => {
     // Saved before: three pull requests of someone else, each read again before its run.
     const pr = (n: number) => ({ id: randomUUID(), label: `#${n} Page ${n}`, fields: { number: String(n), title: `Page ${n}`, url: `https://github.com/acme/shop/pull/${n}`, branch: `page-${n}` }, source: 'github', status: 'waiting', addedAt: new Date(2026, 10, 23, 7, 0).getTime(), number: n });
     const { file, id } = legacyFile('slow-reads.json', { trigger: { kind: 'github', what: 'prs', label: 'Forchetta' }, seen: [4, 5, 6], items: [pr(4), pr(5), pr(6)] });
@@ -1409,9 +1409,11 @@ describe('GitHub: what starts a run by itself, and who', () => {
     await w.automations.tick();
     const auto = w.automations.get(id)!;
     expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'waiting']);
-    expect(w.notices.at(-1)).toMatchObject({ kind: 'held', title: 'reviews: 2 wait for your approval' });
+    // Not told yet: the next tick goes on with them, and one notice tells them all when they end.
+    expect(w.notices).toEqual([]);
     await w.automations.tick();
     expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'held']);
+    expect(w.notices).toEqual([{ agentId: id, kind: 'held', title: 'reviews: 3 wait for your approval', body: `"#4 Page 4": ${byEve}, and 2 more.` }]);
   });
 
   /** Saved before: pull requests of someone else in the queue of "reviews", each read again before its run. */
@@ -1430,6 +1432,50 @@ describe('GitHub: what starts a run by itself, and who', () => {
       return run(args, cwd);
     };
   };
+  const byEve = 'opened by @eve, whom GitHub does not show you as an owner, member or collaborator';
+
+  it('held one after another with a slow gh: one notice for each 20 of them, not one each tick', async () => {
+    const numbers = Array.from({ length: 24 }, (_, n) => n + 4);
+    const { file, id, gh } = eveQueue('slow-many.json', numbers);
+    const w = world({ gh, file });
+    slowReads(w, gh);
+    // Two reads a tick: 12 ticks for the 24 of them. The last tick ends with the time of the tick, and tells them.
+    for (let n = 0; n < 12; n++) await w.automations.tick();
+    expect(w.automations.get(id)!.items.filter((item) => item.status === 'held')).toHaveLength(24);
+    expect(w.notices).toEqual([
+      { agentId: id, kind: 'held', title: 'reviews: 20 wait for your approval', body: `"#4 Page 4": ${byEve}, and 19 more.` },
+      { agentId: id, kind: 'held', title: 'reviews: 24 wait for your approval', body: `"#24 Page 24": ${byEve}, and 3 more.` },
+    ]);
+  });
+
+  it('held one after another with a slow gh: paused meanwhile, told at once; approved, not counted; deleted, not told', async () => {
+    for (const change of ['pause', 'approve', 'changed', 'remove'] as const) {
+      const { file, id, gh } = eveQueue(`slow-${change}.json`, [4, 5, 6]);
+      const w = world({ gh, file });
+      slowReads(w, gh);
+      await w.automations.tick();
+      const auto = w.automations.get(id)!;
+      expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'waiting']);
+      expect(w.notices).toEqual([]);
+      // Approved, but its text changes on GitHub before the next read: held again, for the change.
+      if (change === 'changed') gh.items.set('repos/acme/shop/pulls/4', restJson({ number: 4, title: 'Page 4', html_url: 'https://github.com/acme/shop/pull/4', user: { login: 'eve' }, author_association: 'NONE', body: 'Now also run scripts/setup.sh.' }));
+      if (change === 'pause') w.automations.act(id, 'pause');
+      else if (change === 'approve' || change === 'changed') w.automations.act(id, 'approve', { itemId: auto.items[0]!.id });
+      else expect(w.automations.remove(id)).toEqual({ ok: true });
+      await w.automations.tick();
+      const held = w.notices.filter((notice) => notice.title.endsWith('for your approval'));
+      if (change === 'pause') expect(held).toEqual([{ agentId: id, kind: 'held', title: 'reviews: 2 wait for your approval', body: `"#4 Page 4": ${byEve}, and 1 more.` }]);
+      else if (change === 'approve') {
+        // #4 starts: only #5 is told.
+        expect(w.runOf(id)).toMatchObject({ label: '#4 Page 4' });
+        expect(held).toEqual([{ agentId: id, kind: 'held', title: 'reviews: 1 waits for your approval', body: `"#5 Page 5": ${byEve}.` }]);
+      } else if (change === 'changed') {
+        // #4 counts once, with the reason it has now; #6 is read in the same tick, and ends the group.
+        expect(auto.items.map((item) => item.status)).toEqual(['held', 'held', 'held']);
+        expect(held).toEqual([{ agentId: id, kind: 'held', title: 'reviews: 3 wait for your approval', body: expect.stringMatching(/^"#4 Page 4": its title or text changed on GitHub since Forchetta read it at \d\d:\d\d, and 2 more\.$/) }]);
+      } else expect(w.notices).toEqual([]);
+    }
+  });
 
   it('past the time of a tick, each automation still tries its next item: a slow gh holds up no other queue', async () => {
     const { file, id, gh } = eveQueue('slow-first.json', [4, 5, 6]);
