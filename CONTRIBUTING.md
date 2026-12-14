@@ -47,6 +47,8 @@ FORCHETTA_VAR="$PWD/var/sim" node dist/cli.js daemon stop  # when done
 
 The demo of the website, [forchetta.dev/demo](https://forchetta.dev/demo/), is the page of the app with a daemon that runs in the browser: the real modules of `src/daemon` (sessions, guard, queue of commands, permissions, teams) around a fake tmux and a scripted Claude Code, in `src/demo`. `node scripts/build-demo.mjs` builds it into `docs/demo/`; build it again when you change the page or one of those modules.
 
+The end-to-end test runs the real Claude Code against Forchetta, with a stand-in for its API (`scripts/dev/fake-api.mjs`: no account, no tokens). It takes a home, a data folder in `var/`, a port and a tmux of its own, installs the hooks in that home only, and removes what it made when it ends. After `pnpm build`, on macOS or Linux: `node scripts/dev/posix-e2e.mjs`; on Windows: `node scripts/dev/windows-e2e.mjs`. What both check is in `scripts/dev/e2e-core.mjs`. The workflow `nightly-claude-code.yml` runs it each night with the newest Claude Code, and opens an issue, labelled `claude-code-compat`, when it fails.
+
 `scripts/dev/cpu.mjs` measures the average CPU of some processes over an interval. `scripts/package-release.sh` builds the archive of a release, the one the Homebrew formula installs, and prints its sha256.
 
 Screenshots for a pull request come from the simulation too, so they show no personal paths and no real project names.
