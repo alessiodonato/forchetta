@@ -475,7 +475,7 @@ function main(): void {
     treeOf: (agent) => rootOf(agent.cwd),
     count: (kind) => guardStats.count(kind),
     log: (line) => log(line),
-    nameOf: (agent) => displayName(agent),
+    nameOf: (agent) => agent.name ?? displayName(agent),
     later: (run, ms) => void setTimeout(run, ms).unref(),
   });
   const servers = new Servers({

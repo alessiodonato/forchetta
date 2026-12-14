@@ -26,7 +26,7 @@ export interface UnseenDeps {
   treeOf: (agent: Agent) => string | undefined;
   count: (kind: 'watched' | 'unseen' | 'unseenLow') => void;
   log: (line: string) => void;
-  /** A name for a session in the log. */
+  /** The name of a session in the log; its id follows it there. */
   nameOf: (agent: Agent) => string;
   /** Runs later, when the hooks of the other sessions had their time to arrive. */
   later: (run: () => void, ms: number) => void;
@@ -101,7 +101,7 @@ export class Unseen {
     const held = this.deps.held(tree, agent, UNSEEN_MAX_FILES);
     if (held.length === 0) return;
     const files = new Map<string, { stamp: FileStamp | undefined; holder: string }>();
-    for (const { file, holder } of held) files.set(file, { stamp: this.deps.stat(file), holder: this.deps.nameOf(holder) });
+    for (const { file, holder } of held) files.set(file, { stamp: this.deps.stat(file), holder: this.who(holder) });
     this.watches.set(call, { agent, tree, since: now, files, crowded, background });
     this.deps.count('watched');
   }
@@ -157,8 +157,13 @@ export class Unseen {
       if (this.deps.wroteSince(file, watch.since)) continue;
       this.deps.count(low ? 'unseenLow' : 'unseen');
       const shown = file.startsWith(`${watch.tree}/`) ? file.slice(watch.tree.length + 1) : file;
-      this.deps.log(`guard (measure): ${shown}, held by "${holder}", changed during a command of "${this.deps.nameOf(watch.agent)}" with no write seen (${low ? 'low' : 'high'}: ${why})`);
+      this.deps.log(`guard (measure): ${shown}, held by ${holder}, changed during a command of ${this.who(watch.agent)} with no write seen (${low ? 'low' : 'high'}: ${why})`);
     }
+  }
+
+  /** A session in the log: its name, and the start of its id (two sessions in a folder often have the same name). */
+  private who(agent: Agent): string {
+    return `"${this.deps.nameOf(agent)}" (${agent.id.slice(0, 8)})`;
   }
 
   /** Commands with no end seen for long: let go. */

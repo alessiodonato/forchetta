@@ -73,7 +73,7 @@ const PHRASES: Array<[GuardStatKind, string, string]> = [
   ['loop', 'session going in circles, flagged', 'sessions going in circles, flagged'],
   ['letThrough', 'time you let a session through', 'times you let a session through'],
   ['unseen', 'held file changed by a command with no write seen (measured: probably a script)', 'held files changed by a command with no write seen (measured: probably a script)'],
-  ['unseenLow', 'held file changed with no write seen while other commands ran too (measured, less sure)', 'held files changed with no write seen while other commands ran too (measured, less sure)'],
+  ['unseenLow', 'held file changed with no write seen, less sure (measured: other commands at work, the background, or a long one)', 'held files changed with no write seen, less sure (measured: other commands at work, the background, or a long one)'],
   ['watched', 'command run while another session held files in its folder (measured)', 'commands run while another session held files in their folder (measured)'],
 ];
 

@@ -71,7 +71,7 @@ describe('what a command changes with no write seen', () => {
     expect(w.counts).toEqual(['watched']);
     w.advance(1);
     expect(w.counts).toEqual(['watched', 'unseen']);
-    expect(w.lines).toEqual([`guard (measure): src/api.ts, held by "holder", changed during a command of "runner" with no write seen (high: alone there)`]);
+    expect(w.lines).toEqual([`guard (measure): src/api.ts, held by "holder" (holder), changed during a command of "runner" (runner) with no write seen (high: alone there)`]);
     expect(w.unseen.sizes).toEqual({ calls: 0, watches: 0 });
   });
 
@@ -235,7 +235,7 @@ describe('what a command changes with no write seen', () => {
     w.pre(other, 'o1');
     w.advance(UNSEEN_SETTLE_MS);
     expect(w.counts).toEqual(['watched', 'watched', 'unseenLow']);
-    expect(w.lines[0]).toMatch(/^guard \(measure\): src\/api\.ts, held by "holder", changed during a command of "runner" .*\(low: in the background\)$/);
+    expect(w.lines[0]).toMatch(/^guard \(measure\): src\/api\.ts, held by "holder" \(holder\), changed during a command of "runner" \(runner\) .*\(low: in the background\)$/);
   });
 
   it('a command whose end never came is forgotten after a while, and makes no later one less sure', () => {
