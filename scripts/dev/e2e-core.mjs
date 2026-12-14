@@ -87,7 +87,7 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
   const cleanups = [];
   const node = process.execPath;
   const forchetta = (...args) => spawnSync(node, [join(root, 'dist', 'cli.js'), ...args], { encoding: 'utf8', env, cwd: project, timeout: 60_000 });
-  const version = spawnSync(claude, ['--version'], { encoding: 'utf8', env }).stdout?.trim() ?? '';
+  const version = spawnSync(claude, ['--version'], { encoding: 'utf8', env, timeout: 30_000 }).stdout?.trim() ?? '';
   const t = { platform, claude, home, project, root, env, varDir, api, forchetta, cleanups, version, agents: new Map(), messages: [], ws: undefined, info: undefined, token: undefined, origin: undefined };
 
   t.check = (name, ok, detail = '') => {
@@ -125,6 +125,15 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     check('the test itself', false, error?.stack ?? error);
     t.finish();
   });
+  // Stopped by hand (Ctrl+C) or by its job: what it made is undone all the same.
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.on(signal, () => {
+      check('the test itself', false, `stopped by ${signal}`);
+      t.finish();
+    });
+  }
+  /** A promise that has a time: past it, it fails with what it waited for. */
+  const inTime = (promise, ms, what) => Promise.race([promise, new Promise((_, fail) => setTimeout(() => fail(new Error(`no answer in ${ms / 1000} s: ${what}`)), ms).unref())]);
   console.log(`# ${claude}: ${version} · ${process.platform} ${process.arch} · node ${process.version}\n# home ${home}`);
 
   t.daemonInfo = () => {
@@ -134,18 +143,22 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     return t.info;
   };
   t.connect = () =>
-    new Promise((done, fail) => {
-      t.agents = new Map();
-      t.messages = [];
-      t.ws = new WebSocket(`ws://127.0.0.1:${t.info.port}/ws?token=${t.token}`, { origin: t.origin });
-      t.ws.on('error', fail);
-      t.ws.on('message', (data) => {
-        const message = JSON.parse(String(data));
-        t.messages.push(message);
-        for (const agent of message.agents ?? []) t.agents.set(agent.id, agent);
-        if (message.type === 'hello') done(message);
-      });
-    });
+    inTime(
+      new Promise((done, fail) => {
+        t.agents = new Map();
+        t.messages = [];
+        t.ws = new WebSocket(`ws://127.0.0.1:${t.info.port}/ws?token=${t.token}`, { origin: t.origin });
+        t.ws.on('error', fail);
+        t.ws.on('message', (data) => {
+          const message = JSON.parse(String(data));
+          t.messages.push(message);
+          for (const agent of message.agents ?? []) t.agents.set(agent.id, agent);
+          if (message.type === 'hello') done(message);
+        });
+      }),
+      30_000,
+      'the hello of the daemon to the page',
+    );
   t.send = (message) => t.ws.send(JSON.stringify(message));
   t.state = (id) => t.agents.get(id)?.state;
   t.start = async (prompt, mode = 'manual') => {
@@ -162,10 +175,14 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     const socket = new WebSocket(`ws://127.0.0.1:${t.info.port}/term?token=${t.token}&agent=${id}&cols=110&rows=32`, { origin: t.origin });
     const term = { text: '', socket, type: (data) => socket.send(JSON.stringify({ type: 'input', data })) };
     socket.on('message', (data) => (term.text += data.toString('utf8')));
-    return new Promise((done, fail) => {
-      socket.on('open', () => done(term));
-      socket.on('error', fail);
-    });
+    return inTime(
+      new Promise((done, fail) => {
+        socket.on('open', () => done(term));
+        socket.on('error', fail);
+      }),
+      20_000,
+      `the terminal of ${id}`,
+    );
   };
   t.logTail = () => {
     try {
@@ -188,9 +205,13 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
   t.outside = async () => {
     const { default: pty } = await import('node-pty');
     const child = pty.spawn(claude, ['--permission-mode', 'acceptEdits'], { name: 'xterm-256color', cols: 120, rows: 36, cwd: project, env });
-    const term = { text: '', child, type: (data) => child.write(data) };
+    // Gone early: nothing more is written to it (on Windows that would be an error that stops the whole test).
+    const term = { text: '', child, exited: undefined, type: (data) => (term.exited === undefined ? child.write(data) : undefined) };
     child.onData((data) => (term.text += data));
-    cleanups.push(() => child.kill());
+    child.onExit((how) => (term.exited = how));
+    cleanups.push(() => {
+      if (term.exited === undefined) child.kill();
+    });
     return term;
   };
 
@@ -377,7 +398,7 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     }
     const seenOutside = () => [...t.agents.values()].find((agent) => !known.has(agent.id) && agent.id !== holder && agent.cwd === slashes(project));
     const its = await until(seenOutside, 40_000);
-    check('a session outside Forchetta is seen', Boolean(its), plain(c.text).slice(-300));
+    check('a session outside Forchetta is seen', Boolean(its), `${c.exited ? `it ended: ${JSON.stringify(c.exited)}; ` : ''}${plain(c.text).slice(-300)}`);
     await sleep(2000);
     c.type(`WRITE "${slashes(second)}"`);
     await sleep(800);
