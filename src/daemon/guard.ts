@@ -751,6 +751,40 @@ export class Guard {
     return found?.agent;
   }
 
+  /**
+   * The files other live sessions hold now in a working tree (or a folder), each with its holder, at most `max`: what
+   * a command of this agent could change unseen (daemon/unseen.ts).
+   */
+  heldIn(tree: string, agent: Agent, max: number): { file: string; holder: Agent }[] {
+    const found = new Map<string, Agent>();
+    for (const map of [this.holds, this.claims]) {
+      for (const [agentId, files] of map) {
+        if (agentId === agent.id) continue;
+        for (const file of files.keys()) {
+          if (found.size >= max) return [...found].map(([path, holder]) => ({ file: path, holder }));
+          if (found.has(file) || (file !== tree && !file.startsWith(`${tree}/`))) continue;
+          const holder = this.holderOf(file, agent);
+          if (holder) found.set(file, holder);
+        }
+      }
+    }
+    return [...found].map(([path, holder]) => ({ file: path, holder }));
+  }
+
+  /**
+   * Whether a write of a file by any session is known since a time: one that ran (what Forchetta saw of it, or a hold),
+   * or one let through that has not run yet. What it says explains a change of the file (daemon/unseen.ts).
+   */
+  wroteSince(file: string, since: number): boolean {
+    for (const other of this.options.agents()) {
+      if (this.claims.get(other.id)?.has(file)) return true;
+      const held = this.holds.get(other.id)?.get(file);
+      if (held !== undefined && held >= since) return true;
+      if (this.options.writesOf(other.id).some((write) => write.path === file && write.at >= since)) return true;
+    }
+    return false;
+  }
+
   /** The end of a turn of an agent: its files go free, and the sessions that waited for them are told. */
   private release(holder: Agent): void {
     this.holds.delete(holder.id);

@@ -447,3 +447,43 @@ describe('git', () => {
     expect(off.bash(off.add('beta'), 'git reset --hard')).toBeUndefined();
   });
 });
+
+describe('what a command could change unseen (the measurement of daemon/unseen.ts)', () => {
+  it('heldIn: the files other live sessions hold in a folder, with their holder, at most so many', () => {
+    const t = setup();
+    const alpha = t.add('alpha');
+    const beta = t.add('beta');
+    t.write(alpha, `${REPO}/src/a.ts`);
+    t.write(alpha, `${REPO}/src/b.ts`);
+    t.write(alpha, `${OTHER_REPO}/c.ts`);
+    t.write(beta, `${REPO}/src/own.ts`);
+    expect(t.guard.heldIn(REPO, beta, 10).map((one) => [one.file, one.holder.id])).toEqual([
+      [`${REPO}/src/a.ts`, 'alpha'],
+      [`${REPO}/src/b.ts`, 'alpha'],
+    ]);
+    expect(t.guard.heldIn(REPO, beta, 1)).toHaveLength(1);
+    // Out of its turn, a file stays held only for a while.
+    alpha.state = 'idle';
+    t.advance(HOLD_AFTER_TURN_MS + 1);
+    expect(t.guard.heldIn(REPO, beta, 10)).toEqual([]);
+  });
+
+  it('wroteSince: a write seen since a time, by anyone, or one let through that has not run yet', () => {
+    const t = setup();
+    const alpha = t.add('alpha');
+    const beta = t.add('beta');
+    t.write(alpha, `${REPO}/src/a.ts`);
+    const since = t.advance(1000);
+    expect(t.guard.wroteSince(`${REPO}/src/a.ts`, since)).toBe(false);
+    t.write(alpha, `${REPO}/src/a.ts`);
+    expect(t.guard.wroteSince(`${REPO}/src/a.ts`, since)).toBe(true);
+    // Let through and not run yet: it explains a change too, whenever it was let through.
+    expect(t.edit(beta, `${REPO}/src/new.ts`, 'toolu_1')).toBeUndefined();
+    expect(t.guard.wroteSince(`${REPO}/src/new.ts`, t.advance(5000))).toBe(true);
+    expect(t.guard.wroteSince(`${REPO}/src/none.ts`, 0)).toBe(false);
+    // Its turn ended, the file is free: the write seen is still known.
+    t.event(alpha, { hook_event_name: 'Stop' });
+    expect(t.guard.heldIn(REPO, beta, 10)).toEqual([]);
+    expect(t.guard.wroteSince(`${REPO}/src/a.ts`, since)).toBe(true);
+  });
+});
