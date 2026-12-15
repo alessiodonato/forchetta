@@ -473,7 +473,11 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     const edited = join(project, 'src', 'Edited.ts');
     writeFileSync(edited, 'first\n');
     const e = await t.start(`READ "${slashes(edited)}" EDIT "${slashes(edited)}" "first" "second"`, 'acceptEdits');
-    check('a session reads a file and edits it', Boolean(await until(() => readFileSync(edited, 'utf8') === 'second\n' && t.state(e) === 'idle', 40_000)), readFileSync(edited, 'utf8'));
+    // The end of its turn comes by the Stop hook, or else by claude agents once the hooks have been quiet (20 s, then a
+    // reconciliation every 30 s at most): on a busy runner of windows-2022 it took more than 40 s once.
+    const ended = await until(() => readFileSync(edited, 'utf8') === 'second\n' && t.state(e) === 'idle', 75_000);
+    check('a session reads a file and edits it', Boolean(ended), `${JSON.stringify(readFileSync(edited, 'utf8'))}, ${t.state(e)}`);
+    if (!ended) console.log(`     the box: ${JSON.stringify({ state: t.state(e), waiting: t.agents.get(e)?.waiting, action: t.agents.get(e)?.action, lastEvent: t.agents.get(e)?.lastEvent })}\n     the log of the daemon: ${t.logTail()}`);
     const edit = await until(() => patches(e).find((one) => one.tool === 'Edit'), 10_000);
     check('an Edit comes with its patch', lines(edit).includes('-first') && lines(edit).includes('+second'), JSON.stringify(edit ?? patches(e)).slice(0, 300));
   };
