@@ -41,12 +41,39 @@ export interface FeatureHands {
     start: (key: string) => Promise<FeatureResult>;
     stop: () => void;
   };
+  arricurdai?: {
+    /** arricurdAI was found when the daemon started. */
+    found: boolean;
+    /** "features.arricurdai" as it is now. */
+    on: () => boolean;
+    /** The arricurdAI installed has the note before /clear; false only once a check said so. */
+    notesSupported: () => boolean;
+    /** Saves "features.arricurdai" and starts or stops running arricurdAI (turned on, once it said whether it has the note). */
+    set: (on: boolean) => Promise<void>;
+    /** Saves "features.clearNote". */
+    setNote: (on: boolean) => void;
+  };
   log: (message: string, level?: 'info' | 'warn' | 'error') => void;
 }
 
 export async function setFeature(request: FeatureRequest, hands: FeatureHands): Promise<FeatureResult> {
   if (request.id === 'haiku') return setHaiku(request, hands);
+  if ((request.id === 'arricurdai' || request.id === 'notes') && hands.arricurdai) return await setArricurdai(request, hands.arricurdai, hands.log);
   return { ok: false, error: 'Forchetta cannot turn this on or off from Settings' };
+}
+
+async function setArricurdai(request: FeatureRequest, arricurdai: NonNullable<FeatureHands['arricurdai']>, log: FeatureHands['log']): Promise<FeatureResult> {
+  if (!arricurdai.found) return { ok: false, error: 'arricurdAI is not installed: install it, then restart the daemon' };
+  if (request.id === 'arricurdai') {
+    await arricurdai.set(request.on);
+    log(`arricurdAI turned ${request.on ? 'on' : 'off'} from Settings`);
+    return { ok: true };
+  }
+  if (!arricurdai.on()) return { ok: false, error: 'the note comes from arricurdAI: turn it on first' };
+  if (request.on && !arricurdai.notesSupported()) return { ok: false, error: 'the note needs arricurdAI 0.5.0 or later' };
+  arricurdai.setNote(request.on);
+  log(`the note before /clear turned ${request.on ? 'on' : 'off'} from Settings`);
+  return { ok: true };
 }
 
 async function setHaiku(request: FeatureRequest, hands: FeatureHands): Promise<FeatureResult> {

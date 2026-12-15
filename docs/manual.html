@@ -835,7 +835,7 @@ Read them again before you write code that relies on them.</code></pre>
           <li><strong>Sessions</strong>: after how long a session at work seems stuck, how long a finished one stays, whether they restart by themselves <a href="#restart">on a new Claude Code</a>, whether Forchetta looks for <a href="#update">a new version</a> of itself, what a fifth pane does.</li>
           <li><strong>The app</strong>: whether it opens when you log in (a LaunchAgent, which only opens it), the shortcut that shows Forchetta from anywhere, the port. The port waits for a restart of the daemon; the rest counts at once.</li>
           <li><strong>This window</strong>: the theme (dark, light, as the system), the size of the text of the terminals, and whether your messages are marked in them.</li>
-          <li><strong>Optional features</strong>: arricurdAI, the note before <code>/clear</code>, the summaries by Haiku, the daemon kept alive by macOS: on or off, and why. The summaries by Haiku have a button that turns them on or off at once; for the others, how to turn them on.</li>
+          <li><strong>Optional features</strong>: arricurdAI, the note before <code>/clear</code>, the summaries by Haiku, the daemon kept alive by macOS: on or off, and why. arricurdAI, its note and the summaries by Haiku have a button that turns them on or off at once: turned off, arricurdAI is not run, and the boxes lose its context, cache and cost of today (arricurdAI itself and its hooks are not touched). For the daemon kept alive by macOS, how to turn it on.</li>
         </ul>
         <div class="table"><table>
           <thead><tr><th>Keys</th><th>What they do</th></tr></thead>
@@ -927,6 +927,8 @@ Read them again before you write code that relies on them.</code></pre>
             <tr><td><code>guard.notes</code></td><td><code>true</code></td><td>Claude is told who is halfway through which files when it arrives, which files it read were changed by another session, and before tests which files the others are in the middle of.</td></tr>
             <tr><td><code>guard.servers</code></td><td><code>true</code></td><td>A session is pointed to the dev server already running in its folder, and Claude Code asks you before a kill of a process another session started.</td></tr>
             <tr><td><code>summaries.haiku</code></td><td><code>false</code></td><td>The summaries by Haiku, which their button in Settings turns on and off (see <a href="#search">above</a>).</td></tr>
+            <tr><td><code>features.arricurdai</code></td><td><code>true</code></td><td>Forchetta runs arricurdAI, when it finds it: context and cache of the boxes, the cost of today, the search. Its button in Settings turns it off and on.</td></tr>
+            <tr><td><code>features.clearNote</code></td><td><code>true</code></td><td>Before a <code>/clear</code>, arricurdAI writes a note of the session for the new conversation, when it can. Its button in Settings turns it off and on.</td></tr>
             <tr><td><code>port</code></td><td><code>47821</code></td><td>The port of the daemon, on <code>127.0.0.1</code> only.</td></tr>
           </tbody>
         </table></div>

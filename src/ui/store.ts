@@ -239,6 +239,10 @@ export class Store {
       this.set({ today: message.today });
       return;
     }
+    if (message.type === 'settings') {
+      this.set({ settings: message.settings });
+      return;
+    }
     if (message.type === 'guardStats') {
       this.set({ guardStats: message.stats });
       return;

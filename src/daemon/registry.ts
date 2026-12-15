@@ -301,6 +301,18 @@ export class Registry {
     return changed;
   }
 
+  /** arricurdAI turned off in Settings: what came from it goes, and what the status line gave stays. */
+  dropArricurdai(): void {
+    for (const agent of this.agents.values()) {
+      const fromIt = agent.context !== undefined && agent.context.source !== 'statusline';
+      if (!fromIt && agent.cache === undefined && agent.today === undefined) continue;
+      if (fromIt) delete agent.context;
+      delete agent.cache;
+      delete agent.today;
+      this.changed(agent);
+    }
+  }
+
   /**
    * Cost and context of a session, from its status line. Its context takes the place of the estimate of
    * arricurdAI. When Claude Code says it has none yet (after /compact, until the next call) the box empties

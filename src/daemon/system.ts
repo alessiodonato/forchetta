@@ -126,6 +126,39 @@ export function setupChecks(inputs: SystemInputs, platform: Platform | undefined
   ];
 }
 
+/**
+ * arricurdAI and its note before /clear: their buttons turn them off and on again once arricurdAI is installed (Forchetta
+ * does not install it). Turned off, arricurdAI is not run, and its note is off with it.
+ */
+function arricurdaiFeatures(inputs: SystemInputs): OptionalFeature[] {
+  const link = 'https://github.com/alessiodonato/arricurdai';
+  const used = inputs.config.features.arricurdai;
+  const label = 'arricurdAI';
+  const arricurdai: OptionalFeature = !inputs.arricurdai
+    ? {
+        id: 'arricurdai',
+        on: false,
+        label,
+        why: 'not found: no prompt cache, cost of today and search through earlier sessions',
+        how: 'install arricurdAI; Forchetta finds it in the PATH or in the hooks of Claude Code, after a restart of the daemon',
+        link,
+      }
+    : used
+      ? { id: 'arricurdai', on: true, label, why: 'the prompt cache of each session, the cost of today, search through earlier sessions', link, action: 'off' }
+      : { id: 'arricurdai', on: false, label, why: 'turned off in Settings: Forchetta does not run it, so no prompt cache, cost of today or search through earlier sessions', link, action: 'on' };
+  const note = { id: 'notes' as const, label: 'A note before /clear' };
+  const notes: OptionalFeature = !inputs.arricurdai
+    ? { ...note, on: false, why: 'needs arricurdAI 0.5.0 or later', how: 'update arricurdAI, then restart the daemon', link }
+    : !used
+      ? { ...note, on: false, why: 'off with arricurdAI', how: 'turn arricurdAI on, above' }
+      : !inputs.notesSupported
+        ? { ...note, on: false, why: 'needs arricurdAI 0.5.0 or later', how: 'update arricurdAI, then restart the daemon', link }
+        : inputs.config.features.clearNote
+          ? { ...note, on: true, why: 'the new conversation gets a note on the old one', action: 'off' }
+          : { ...note, on: false, why: 'turned off in Settings: /clear starts without a note', action: 'on' };
+  return [arricurdai, notes];
+}
+
 /** Haiku: its button turns it on (asking for a key where there is none, or the API refused it) or off. */
 function haikuFeature(inputs: SystemInputs): OptionalFeature {
   const { wanted, key, saved, refused } = { wanted: false, saved: false, ...inputs.haiku };
@@ -150,25 +183,8 @@ function haikuFeature(inputs: SystemInputs): OptionalFeature {
 }
 
 export function optionalFeatures(inputs: SystemInputs, platform: Platform | undefined = PLATFORM): OptionalFeature[] {
-  const link = 'https://github.com/alessiodonato/arricurdai';
   const features: OptionalFeature[] = [
-    inputs.arricurdai
-      ? { id: 'arricurdai', on: true, label: 'arricurdAI', why: 'the prompt cache of each session, the cost of today, search through earlier sessions', link }
-      : {
-          id: 'arricurdai',
-          on: false,
-          label: 'arricurdAI',
-          why: 'not found: no prompt cache, cost of today and search through earlier sessions',
-          how: 'install arricurdAI; Forchetta finds it in the PATH or in the hooks of Claude Code, after a restart of the daemon',
-          link,
-        },
-    {
-      id: 'notes',
-      on: inputs.notesSupported,
-      label: 'A note before /clear',
-      why: inputs.notesSupported ? 'the new conversation gets a note on the old one' : 'needs arricurdAI 0.5.0 or later',
-      ...(inputs.notesSupported ? {} : { how: 'update arricurdAI, then restart the daemon', link }),
-    },
+    ...arricurdaiFeatures(inputs),
     haikuFeature(inputs),
     {
       id: 'keepalive',

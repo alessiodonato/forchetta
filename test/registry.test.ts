@@ -36,6 +36,28 @@ function started(): string {
   return AGENT;
 }
 
+describe('arricurdAI turned off in Settings', () => {
+  const fromArricurdai = new Map([[S1, { sessionId: S1, context: 50_000, lastCallAt: 999_000, cacheExpiresAt: 1_300_000, cacheLive: true, guardWillStop: false, today: { usd: 0.4 } }]]);
+  it('takes from the boxes what came from it, and leaves what the status line gave', () => {
+    const id = started();
+    registry.applyArricurdai(fromArricurdai as never, () => 1_000_000);
+    const agent = registry.agents.get(id);
+    expect(agent?.context).toMatchObject({ tokens: 50_000 });
+    expect(agent?.cache).toMatchObject({ live: true });
+    registry.dropArricurdai();
+    expect(agent?.context).toBeUndefined();
+    expect(agent?.cache).toBeUndefined();
+    expect(agent?.today).toBeUndefined();
+    // With the context of the status line, arricurdAI gives only the cache: the cache goes, the context stays.
+    registry.status(S1, { agentId: id }, { context: { tokens: 80_000, window: 1_000_000, percent: 8 } });
+    registry.applyArricurdai(fromArricurdai as never, () => 1_000_000);
+    expect(agent?.cache).toMatchObject({ live: true });
+    registry.dropArricurdai();
+    expect(agent?.context).toMatchObject({ source: 'statusline', tokens: 80_000 });
+    expect(agent?.cache).toBeUndefined();
+  });
+});
+
 describe('the summaries by Haiku', () => {
   it('turned off, leave no box with a line of Haiku, and the next event gives it its own', () => {
     const id = started();

@@ -47,6 +47,12 @@ export interface Config {
    * servers points a session to the dev server already running, and asks before a kill of another session's process.
    */
   guard: { files: boolean; git: boolean; notes: boolean; servers: boolean };
+  /**
+   * The optional features of arricurdAI, on unless turned off with their buttons in Settings: arricurdai, Forchetta
+   * runs it (context and cache of the boxes, the cost of today, the search); clearNote, it asks it for the note of a
+   * session before /clear. Turned off, Forchetta does not run arricurdAI for it; arricurdAI itself is not touched.
+   */
+  features: { arricurdai: boolean; clearNote: boolean };
 }
 
 /** Native 1M window for the current models; 200k for those that compact at 200k without extended context. */
@@ -70,6 +76,7 @@ export const DEFAULT_CONFIG: Config = {
   updates: { check: true },
   hotkey: 'ctrl+alt+f',
   guard: { files: true, git: true, notes: true, servers: true },
+  features: { arricurdai: true, clearNote: true },
 };
 
 const positive = (value: unknown, fallback: number): number => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : fallback);
@@ -96,6 +103,7 @@ export function loadConfig(file = paths.config, log: (message: string, level?: '
   }
   const summaries = (raw.summaries && typeof raw.summaries === 'object' ? raw.summaries : {}) as Record<string, unknown>;
   const guard = (raw.guard && typeof raw.guard === 'object' ? raw.guard : {}) as Record<string, unknown>;
+  const features = (raw.features && typeof raw.features === 'object' ? raw.features : {}) as Record<string, unknown>;
   return {
     port: typeof port === 'number' && Number.isInteger(port) && port > 0 && port < 65536 ? port : DEFAULT_PORT,
     paths: toolPaths,
@@ -115,6 +123,7 @@ export function loadConfig(file = paths.config, log: (message: string, level?: '
     hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : DEFAULT_CONFIG.hotkey,
     // On unless turned off: only false counts.
     guard: { files: guard.files !== false, git: guard.git !== false, notes: guard.notes !== false, servers: guard.servers !== false },
+    features: { arricurdai: features.arricurdai !== false, clearNote: features.clearNote !== false },
   };
 }
 

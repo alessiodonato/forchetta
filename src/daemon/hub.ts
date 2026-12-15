@@ -99,7 +99,10 @@ export type ServerMessage =
   /** How a request to a team went, for the window that asked: its number, or why it did not go. */
   | { type: 'crewRequested'; now: number; ok: boolean; crewId: string; n?: number; error?: string }
   /** What every session cost since midnight, read again from arricurdAI. */
-  | { type: 'today'; now: number; today: TodayInfo }
+  /** The cost of today from arricurdAI; none once it is turned off in Settings. */
+  | { type: 'today'; now: number; today?: TodayInfo }
+  /** What the page knows of the configuration, when a button of Settings changed it (the note before /clear). */
+  | { type: 'settings'; now: number; settings: UiSettings }
   /** The limits of the Claude plan, when a status line says something new about them. */
   | { type: 'limits'; now: number; limits: UsageLimits }
   /** What the guard did in the last days (daemon/guard-stats.ts), when a count changes. */
@@ -772,10 +775,10 @@ export class Hub {
     });
   }
 
-  setToday(today: TodayInfo): void {
+  setToday(today: TodayInfo | undefined): void {
     if (JSON.stringify(today) === JSON.stringify(this.today)) return;
     this.today = today;
-    this.broadcast({ type: 'today', now: Date.now(), today });
+    this.broadcast({ type: 'today', now: Date.now(), ...(today ? { today } : {}) });
   }
 
   setLimits(limits: UsageLimits): void {
@@ -786,6 +789,11 @@ export class Hub {
   /** The installation, as the page gets it. */
   system(): SystemInfo | undefined {
     return this.options.system?.();
+  }
+
+  /** What the page knows of the configuration changed (a button of Settings): every window gets it. */
+  settingsChanged(): void {
+    this.broadcast({ type: 'settings', now: Date.now(), settings: this.options.settings?.() ?? { replace: 'lru', arricurdaiNotes: false } });
   }
 
   /** The installation changed (a setting, the version of Claude Code, hooks installed): every window gets it. */

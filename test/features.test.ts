@@ -4,7 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { cleanKey, forgetKey, keyOf, savedKey, saveKey } from '../src/daemon/anthropic-key.ts';
 import { cleanFeatureRequest, type FeatureHands, type FeatureResult, setFeature } from '../src/daemon/features.ts';
 import { optionalFeatures, type SystemInputs } from '../src/daemon/system.ts';
-import { DEFAULT_CONFIG } from '../src/shared/config.ts';
+import { DEFAULT_CONFIG, loadConfig } from '../src/shared/config.ts';
 import type { ServerMessage } from '../src/daemon/hub.ts';
 import type { FeatureRequest } from '../src/shared/system.ts';
 import { NOT_SENT, Store } from '../src/ui/store.ts';
@@ -193,5 +193,107 @@ describe('the button in the page', () => {
     store.setFeature({ id: 'haiku', on: false });
     await Promise.resolve();
     expect(store.state.featureSet).toMatchObject({ busy: false, ok: false, error: NOT_SENT });
+  });
+});
+
+describe('the buttons of arricurdAI and of its note', () => {
+  it('are on in the configuration unless turned off', () => {
+    const file = join(temp.dir, 'config.json');
+    writeFileSync(file, '{}');
+    expect(loadConfig(file).features).toEqual({ arricurdai: true, clearNote: true });
+    writeFileSync(file, JSON.stringify({ features: { arricurdai: false, clearNote: 'no' } }));
+    expect(loadConfig(file).features).toEqual({ arricurdai: false, clearNote: true });
+    expect(DEFAULT_CONFIG.features).toEqual({ arricurdai: true, clearNote: true });
+  });
+
+  const arricurdai = (options: { found?: boolean; on?: boolean; notes?: boolean } = {}) => {
+    const done: string[] = [];
+    let on = options.on ?? true;
+    const given: FeatureHands = {
+      ...hands().given,
+      arricurdai: {
+        found: options.found ?? true,
+        on: () => on,
+        notesSupported: () => options.notes ?? true,
+        set: async (value) => {
+          on = value;
+          done.push(`arricurdai ${value}`);
+        },
+        setNote: (value) => done.push(`note ${value}`),
+      },
+    };
+    return { given, done };
+  };
+
+  it('turn arricurdAI off and on, once it is installed', async () => {
+    const at = arricurdai();
+    expect(await setFeature({ id: 'arricurdai', on: false }, at.given)).toEqual({ ok: true });
+    expect(await setFeature({ id: 'arricurdai', on: true }, at.given)).toEqual({ ok: true });
+    expect(at.done).toEqual(['arricurdai false', 'arricurdai true']);
+    const missing = arricurdai({ found: false });
+    expect(await setFeature({ id: 'arricurdai', on: true }, missing.given)).toEqual({ ok: false, error: expect.stringContaining('not installed') });
+    expect(await setFeature({ id: 'notes', on: true }, missing.given)).toEqual({ ok: false, error: expect.stringContaining('not installed') });
+    expect(missing.done).toEqual([]);
+  });
+
+  it('turn the note off and on while arricurdAI is on and has it', async () => {
+    const at = arricurdai();
+    expect(await setFeature({ id: 'notes', on: false }, at.given)).toEqual({ ok: true });
+    expect(await setFeature({ id: 'notes', on: true }, at.given)).toEqual({ ok: true });
+    expect(at.done).toEqual(['note false', 'note true']);
+    const off = arricurdai({ on: false });
+    expect(await setFeature({ id: 'notes', on: true }, off.given)).toEqual({ ok: false, error: expect.stringContaining('turn it on first') });
+    const old = arricurdai({ notes: false });
+    expect(await setFeature({ id: 'notes', on: true }, old.given)).toEqual({ ok: false, error: expect.stringContaining('0.5.0') });
+    // Turning it off needs no check.
+    expect(await setFeature({ id: 'notes', on: false }, old.given)).toEqual({ ok: true });
+    expect([...off.done, ...old.done]).toEqual(['note false']);
+  });
+
+  const inputs = (features: { arricurdai: boolean; clearNote: boolean }, extra: Partial<SystemInputs> = {}): SystemInputs => ({
+    config: { ...DEFAULT_CONFIG, features },
+    arricurdai: ['/usr/local/bin/arricurdai'],
+    notesSupported: true,
+    haikuOn: false,
+    socket: true,
+    hookSeen: false,
+    sessions: 0,
+    settingsText: '{}',
+    ...extra,
+  });
+  const shown = (given: SystemInputs) => Object.fromEntries(optionalFeatures(given, 'macos').filter((feature) => feature.id === 'arricurdai' || feature.id === 'notes').map((feature) => [feature.id, feature]));
+
+  it('in Settings: on with a button that turns them off', () => {
+    const both = shown(inputs({ arricurdai: true, clearNote: true }));
+    expect(both.arricurdai).toMatchObject({ on: true, action: 'off' });
+    expect(both.notes).toMatchObject({ on: true, action: 'off', why: 'the new conversation gets a note on the old one' });
+  });
+
+  it('in Settings: turned off, with a button that turns them on again; the note off with arricurdAI', () => {
+    const noNote = shown(inputs({ arricurdai: true, clearNote: false }));
+    expect(noNote.notes).toMatchObject({ on: false, action: 'on', why: expect.stringContaining('turned off in Settings') });
+    const none = shown(inputs({ arricurdai: false, clearNote: true }));
+    expect(none.arricurdai).toMatchObject({ on: false, action: 'on', why: expect.stringContaining('turned off in Settings') });
+    expect(none.notes).toMatchObject({ on: false, why: 'off with arricurdAI', how: 'turn arricurdAI on, above' });
+    expect(none.notes).not.toHaveProperty('action');
+  });
+
+  it('in Settings: no button where arricurdAI is not installed, or has no note', () => {
+    const missing = shown(inputs({ arricurdai: true, clearNote: true }, { arricurdai: undefined, notesSupported: false }));
+    expect(missing.arricurdai).toMatchObject({ on: false, how: expect.stringContaining('install arricurdAI') });
+    expect(missing.arricurdai).not.toHaveProperty('action');
+    expect(missing.notes).not.toHaveProperty('action');
+    const old = shown(inputs({ arricurdai: true, clearNote: true }, { notesSupported: false }));
+    expect(old.notes).toMatchObject({ on: false, why: 'needs arricurdAI 0.5.0 or later' });
+    expect(old.notes).not.toHaveProperty('action');
+  });
+
+  it('in the page: the settings the daemon sends again take the place of the old ones, and the cost of today can go', () => {
+    const store = new Store();
+    store.apply({ type: 'hello', now: 1, agents: [], settings: { replace: 'lru', arricurdaiNotes: true }, today: { usd: 1.2 } as never });
+    store.apply({ type: 'settings', now: 2, settings: { replace: 'lru', arricurdaiNotes: false } });
+    expect(store.state.settings).toEqual({ replace: 'lru', arricurdaiNotes: false });
+    store.apply({ type: 'today', now: 3 });
+    expect(store.state.today).toBeUndefined();
   });
 });

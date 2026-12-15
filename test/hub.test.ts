@@ -223,6 +223,17 @@ describe('the buttons of the optional features in Settings', () => {
     again.mockRestore();
     socket.close();
   });
+
+  it('send every window the settings again, and the cost of today once arricurdAI is turned off', async () => {
+    const { socket, messages } = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    hub.settingsChanged();
+    hub.setToday({ since: 1, calls: 2, tokens: 3, usd: 0.5, unpricedCalls: 0 } as never);
+    hub.setToday(undefined);
+    await sleep(30);
+    expect(messages.filter((message) => message.type === 'settings')).toEqual([{ type: 'settings', now: expect.any(Number), settings: { replace: 'lru', arricurdaiNotes: false } }]);
+    expect(messages.filter((message) => message.type === 'today').map((message) => 'today' in message)).toEqual([true, false]);
+    socket.close();
+  });
 });
 
 describe('the folder of a panel, from a page in a browser', () => {

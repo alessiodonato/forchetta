@@ -144,8 +144,10 @@ function main(): void {
   } catch {
     // No settings: arricurdAI is looked for in the PATH only.
   }
-  const arricurdai = config.arricurdai ?? detectArricurdai(settingsText);
-  log(arricurdai ? `arricurdAI: ${arricurdai.join(' ')}` : 'arricurdAI not found: no context and cache for the sessions');
+  const arricurdaiFound = config.arricurdai ?? detectArricurdai(settingsText);
+  /** arricurdAI, unless its button in Settings turned it off: then Forchetta does not run it. */
+  const arricurdaiUsed = (): readonly string[] | undefined => (config.features.arricurdai ? arricurdaiFound : undefined);
+  log(arricurdaiFound ? `arricurdAI: ${arricurdaiFound.join(' ')}${config.features.arricurdai ? '' : ' (turned off in Settings: not run)'}` : 'arricurdAI not found: no context and cache for the sessions');
 
   // What the page shows of the installation (daemon/system.ts): the version of Claude Code is read once, and again
   // after an update; a hook that arrives says the hooks work.
@@ -361,12 +363,21 @@ function main(): void {
   };
   // The scheduled tasks of the Claude desktop app: their list, their runs, starting one.
   let scheduled: Scheduled | undefined;
-  const notes = new ArricurdaiNotes(arricurdai);
+  const notes = new ArricurdaiNotes(arricurdaiFound);
   let notesSupported = false;
-  void notes.supported().then((supported) => {
+  let notesKnown = false;
+  // Whether the arricurdAI installed writes the note before /clear: asked once, when it is used.
+  async function checkNotes(): Promise<void> {
+    if (notesKnown) return;
+    const supported = await notes.supported();
+    if (notesKnown) return;
     notesSupported = supported;
+    notesKnown = true;
     log(supported ? 'arricurdAI writes the note of a session before /clear (handoff --prepare)' : 'arricurdAI has no handoff --prepare: /clear starts without a note');
-  });
+  }
+  if (arricurdaiUsed()) void checkNotes();
+  /** The note before /clear, as the page and the commands see it: arricurdAI has it, and both buttons leave it on. */
+  const notesOn = (): boolean => notesSupported && config.features.arricurdai && config.features.clearNote;
 
   const registry = new Registry({
     onChange: (agent: Agent) => {
@@ -730,7 +741,7 @@ function main(): void {
     port: () => config.port,
     localhost: PLATFORM === 'wsl',
     snapshot: () => registry.list(),
-    settings: () => ({ replace: config.panes.replace, arricurdaiNotes: notesSupported, stallMin: config.stallMin }),
+    settings: () => ({ replace: config.panes.replace, arricurdaiNotes: notesOn(), stallMin: config.stallMin }),
     system: () =>
       systemInfo({
         config,
@@ -746,7 +757,7 @@ function main(): void {
         ptyProblem: PLATFORM === 'macos' ? undefined : ptyProblem(),
         claude,
         claudeVersion,
-        arricurdai,
+        arricurdai: arricurdaiFound,
         notesSupported,
         haikuOn,
         haiku: (() => {
@@ -938,7 +949,8 @@ function main(): void {
       checked.spec.cwd = folderOf(checked.spec.cwd) ?? checked.spec.cwd;
       return crews.create(withRulesOfRepo(checked.spec));
     },
-    onRecall: (project, query) => runRecall(arricurdai, project, query),
+    onRecall: (project, query) =>
+      arricurdaiFound && !arricurdaiUsed() ? Promise.resolve({ ok: false, error: 'arricurdAI is turned off in Settings: the search uses arricurdai recall' }) : runRecall(arricurdaiFound, project, query),
     onSelection: async (agentId, phase) => {
       if (phase === 'start') {
         selections.start(agentId);
@@ -984,9 +996,10 @@ function main(): void {
     watched: () => hub?.isWatched() ?? false,
     busy: () => registry.isBusy(),
     run: async () => {
-      if (!arricurdai) return;
+      const command = arricurdaiUsed();
+      if (!command) return;
       try {
-        const { sessions, today } = await readArricurdaiStatus(arricurdai);
+        const { sessions, today } = await readArricurdaiStatus(command);
         registry.applyArricurdai(sessions, (model) => contextWindowOf(model, config.contextWindows));
         if (today) hub?.setToday(today);
       } catch (error) {
@@ -1041,8 +1054,35 @@ function main(): void {
         start: startHaiku,
         stop: stopHaiku,
       },
+      arricurdai: {
+        found: arricurdaiFound !== undefined,
+        on: () => config.features.arricurdai,
+        notesSupported: () => notesSupported,
+        set: async (on) => {
+          saveFeatures({ arricurdai: on });
+          if (on) {
+            await checkNotes();
+            void poller?.refresh();
+          } else {
+            // What came from it goes: context and cache of the boxes, the cost of today.
+            registry.dropArricurdai();
+            hub?.setToday(undefined);
+          }
+          hub?.settingsChanged();
+        },
+        setNote: (on) => {
+          saveFeatures({ clearNote: on });
+          hub?.settingsChanged();
+        },
+      },
       log,
     };
+  }
+  /** The buttons of arricurdAI and of its note, in var/config.json and in the configuration that runs. */
+  function saveFeatures(patch: { arricurdai?: boolean; clearNote?: boolean }): void {
+    config.features = { ...config.features, ...patch };
+    const stored = loadConfig(paths.config, log);
+    saveConfig({ ...stored, features: { ...stored.features, ...patch } });
   }
   if (config.summaries.haiku) {
     const key = keyOf();
@@ -1093,7 +1133,8 @@ function main(): void {
     registry,
     tmux,
     log,
-    notes,
+    // The note before /clear only while the buttons of Settings leave it on.
+    notes: { supported: async () => config.features.arricurdai && config.features.clearNote && (await notes.supported()), prepare: (path) => notes.prepare(path) },
     onRequest: (_agent, command) => crews.commandChanged(command),
     onRestart: (agent, command, refused) => restarter.commandChanged(agent, command, refused),
     // A session moved to another folder that did not close: its box says why, and so does a notice.
