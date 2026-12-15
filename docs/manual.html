@@ -189,6 +189,7 @@
           <li><a href="#permissions">Permissions from the box</a></li>
           <li><a href="#new-session">New session</a></li>
           <li><a href="#scheduled">Scheduled tasks of the Claude app</a></li>
+          <li><a href="#practices">Best practices</a></li>
           <li><a href="#teams">Teams of agents</a></li>
           <li><a href="#guard">The guard</a></li>
           <li><a href="#changes">Changes, subagents, artifacts, conflicts</a></li>
@@ -451,6 +452,19 @@ forchetta setup</pre>
         <p>When the Claude desktop app has <a href="https://code.claude.com/docs/en/desktop-scheduled-tasks">scheduled tasks</a> on this computer, <span class="ui">scheduled</span> shows at the top. It lists them, with their description, their instructions, and the last run Forchetta saw: when, in which folder, how it went, and its session while it is there.</p>
         <p><span class="ui">Run now…</span> starts the instructions of one in a folder, as a session of Forchetta: with your own permission settings, not those of the task, and the app does not count it as a run.</p>
         <p>Forchetta reads the tasks from <code>~/.claude/scheduled-tasks</code> and never writes there. When a task starts, its folder and its history are kept by the app, where other programs cannot read them: a run is known by its first prompt, which has the instructions of the task, so one that ran while the daemon was off is not.</p>
+      </section>
+
+      <section id="practices">
+        <h2>Best practices</h2>
+        <p><span class="ui">best practices…</span>, in the <span class="ui">⋯</span> of a pane, checks the Claude Code setup of the folder of that session; <span class="ui">Best practices of a folder</span>, in the commands (<kbd>⌘</kbd><kbd>K</kbd>), of any folder. Each rule rests on a page of the <a href="https://code.claude.com/docs">official documentation</a>, linked next to what it found, and counts for the version of Claude Code you have:</p>
+        <ul>
+          <li>each <code>CLAUDE.md</code> Claude Code loads, of the folder, of the folders above it, of yours in <code>~/.claude</code> and of subfolders, under 200 lines; one for the project, and in it the command that runs the tests, when the project has one;</li>
+          <li>the rules of <code>.claude/rules/</code> without <code>paths:</code>, when together they load more than a <code>CLAUDE.md</code> should;</li>
+          <li>permission rules that Claude Code accepts and never matches, such as <code>Write(…)</code> in place of <code>Edit(…)</code>; <code>auto</code> or <code>bypassPermissions</code> in the settings of a project, where they have no effect, and <code>bypassPermissions</code> in yours;</li>
+          <li>a <code>.env</code> that Claude can read; <code>CLAUDE.local.md</code> and <code>.claude/settings.local.json</code> that git does not ignore; credentials written in <code>.mcp.json</code> in place of <code>${VAR}</code>;</li>
+          <li>descriptions of skills that the listing cuts, and subagents of <code>.claude/agents</code> with every tool.</li>
+        </ul>
+        <p>Forchetta only reads. <span class="ui">Fix with Claude…</span> opens the panel of a new session in that folder, in plan mode, with what to fix as its first prompt: you read it before you start, Claude proposes the changes as a plan, and makes them once you approve. Files in <code>~/.claude</code> count for every project: the prompt asks Claude to touch them only if you agree.</p>
       </section>
 
       <section id="teams">
