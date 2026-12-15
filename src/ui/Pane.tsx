@@ -147,7 +147,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
       </header>
       {ask && !ended && (
         <div class="pane-ask">
-          <CommandAsk agent={agent} store={store} ask={ask} onDone={() => setAsk(undefined)} />
+          <CommandAsk key={ask} agent={agent} store={store} ask={ask} onDone={() => setAsk(undefined)} />
         </div>
       )}
       <CommandStatus agent={agent} store={store} now={now} />

@@ -785,7 +785,7 @@ function main(): void {
       }
       // Saved over what the file has (paths of the tools, context windows…): only these fields change.
       const stored = loadConfig(paths.config, log);
-      const saved = { ...stored, guard: next.guard, stallMin: next.stallMin, endedRetentionMin: next.endedRetentionMin, restarts: { auto: next.autoRestart }, updates: { check: next.checkUpdates }, panes: { replace: next.replace }, hotkey: next.hotkey, port: next.port };
+      const saved = { ...stored, guard: next.guard, stallMin: next.stallMin, endedRetentionMin: next.endedRetentionMin, context: { soon: next.contextSoon, wrap: next.contextWrap }, restarts: { auto: next.autoRestart }, updates: { check: next.checkUpdates }, panes: { replace: next.replace }, hotkey: next.hotkey, port: next.port };
       try {
         saveConfig(saved);
       } catch (error) {
@@ -795,6 +795,7 @@ function main(): void {
       config.guard = next.guard;
       config.stallMin = next.stallMin;
       config.endedRetentionMin = next.endedRetentionMin;
+      config.context = { soon: next.contextSoon, wrap: next.contextWrap };
       config.restarts = { auto: next.autoRestart };
       config.updates = { check: next.checkUpdates };
       hub?.updatesChanged();

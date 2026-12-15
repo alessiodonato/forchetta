@@ -1,4 +1,5 @@
 import { accessSync, constants } from 'node:fs';
+import { CONTEXT_BANDS, cleanBands } from './context.ts';
 import { delimiter, homedir, join, slashes, WINDOWS } from './fspath.ts';
 import { readDataJson, writeDataJson } from './data-file.ts';
 import { UserError } from './errors.ts';
@@ -33,6 +34,8 @@ export interface Config {
   reconcileIntervalMin: number;
   /** A session "al lavoro" with no event for this long is shown as stalled. */
   stallMin: number;
+  /** The shares of the window past which the bar of a box says to wrap up soon, then now (shared/context.ts). */
+  context: { soon: number; wrap: number };
   /** The sessions at rest restart by themselves on a new Claude Code (daemon/restarts.ts). Off unless turned on. */
   restarts: { auto: boolean };
   /** A new version of Forchetta is looked for once a day (daemon/updates.ts). On unless turned off. */
@@ -72,6 +75,7 @@ export const DEFAULT_CONFIG: Config = {
   endedRetentionMin: 10,
   reconcileIntervalMin: 5,
   stallMin: 10,
+  context: { ...CONTEXT_BANDS },
   restarts: { auto: false },
   updates: { check: true },
   hotkey: 'ctrl+alt+f',
@@ -118,6 +122,10 @@ export function loadConfig(file = paths.config, log: (message: string, level?: '
     endedRetentionMin: positive(raw.endedRetentionMin, DEFAULT_CONFIG.endedRetentionMin),
     reconcileIntervalMin: positive(raw.reconcileIntervalMin, DEFAULT_CONFIG.reconcileIntervalMin),
     stallMin: positive(raw.stallMin, DEFAULT_CONFIG.stallMin),
+    context: (() => {
+      const bands = cleanBands((raw.context as { soon?: unknown } | undefined)?.soon, (raw.context as { wrap?: unknown } | undefined)?.wrap);
+      return 'error' in bands ? { ...DEFAULT_CONFIG.context } : bands;
+    })(),
     restarts: { auto: (raw.restarts as { auto?: unknown } | undefined)?.auto === true },
     updates: { check: (raw.updates as { check?: unknown } | undefined)?.check !== false },
     hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : DEFAULT_CONFIG.hotkey,

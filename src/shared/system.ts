@@ -3,6 +3,8 @@
 // against the one Forchetta was tested with, and the settings you can change from the app. No Node module here: the
 // page uses it too.
 
+import { CONTEXT_BANDS, cleanBands } from './context.ts';
+
 /**
  * The version of the messages between the daemon and the page. A page of another protocol (an app or a window left
  * open across an upgrade) is told to reload, instead of misreading what the daemon sends.
@@ -67,6 +69,9 @@ export interface EditableSettings {
   stallMin: number;
   /** Minutes a finished session stays in the list. */
   endedRetentionMin: number;
+  /** The shares of the window past which the bar of a box says to wrap up soon, then now. */
+  contextSoon: number;
+  contextWrap: number;
   /** The sessions at rest restart by themselves on a new Claude Code. */
   autoRestart: boolean;
   /** A new version of Forchetta is looked for once a day. */
@@ -133,6 +138,9 @@ export function cleanSettings(input: unknown): { settings: EditableSettings } | 
   if (typeof stallMin !== 'number') return stallMin;
   const endedRetentionMin = minutes(raw.endedRetentionMin, 'finished sessions stay', 1440);
   if (typeof endedRetentionMin !== 'number') return endedRetentionMin;
+  // A page of before them sends none: they stay as they were by default.
+  const bands = raw.contextSoon === undefined && raw.contextWrap === undefined ? CONTEXT_BANDS : cleanBands(raw.contextSoon, raw.contextWrap);
+  if ('error' in bands) return bands;
   const hotkey = typeof raw.hotkey === 'string' ? raw.hotkey.trim().toLowerCase().replace(/\s+/g, '') : '';
   if (hotkey && !HOTKEY.test(hotkey)) return { error: 'the shortcut is like ctrl+alt+f: ctrl, alt, cmd or shift, then a letter or a digit' };
   const port = typeof raw.port === 'string' ? Number(raw.port) : raw.port;
@@ -142,6 +150,8 @@ export function cleanSettings(input: unknown): { settings: EditableSettings } | 
       guard: { files: guard.files !== false, git: guard.git !== false, notes: guard.notes !== false, servers: guard.servers !== false },
       stallMin,
       endedRetentionMin,
+      contextSoon: bands.soon,
+      contextWrap: bands.wrap,
       autoRestart: raw.autoRestart === true,
       checkUpdates: raw.checkUpdates !== false,
       replace: raw.replace === 'chiedi' ? 'chiedi' : 'lru',

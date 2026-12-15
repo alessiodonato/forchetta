@@ -67,7 +67,7 @@ describe('Claude Code against the version tested', () => {
 });
 
 describe('the settings of the app', () => {
-  const good = { guard: { files: true, git: false, notes: true, servers: true }, stallMin: 10, endedRetentionMin: 10, autoRestart: true, checkUpdates: true, replace: 'lru', hotkey: 'Ctrl+Alt+F', port: 47821 };
+  const good = { guard: { files: true, git: false, notes: true, servers: true }, stallMin: 10, endedRetentionMin: 10, contextSoon: 35, contextWrap: 70, autoRestart: true, checkUpdates: true, replace: 'lru', hotkey: 'Ctrl+Alt+F', port: 47821 };
   it('are checked, and say what takes effect only after a restart', () => {
     const checked = cleanSettings(good);
     expect(checked).toEqual({ settings: { ...good, hotkey: 'ctrl+alt+f' } });

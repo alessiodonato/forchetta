@@ -29,21 +29,21 @@ describe('what has no room in it', () => {
 
   it('is in the menu: the actions, and what the session shows when it is folded too', () => {
     const store = storeWith([{ id: 'shell', label: 'zsh' }]);
-    expect(names(agent, store, false, false, () => {})).toEqual(['shell', 'btw…', 'compact', 'clear']);
-    expect(names(agent, store, true, false, () => {})).toEqual(['1 subagent', '162 files', 'One', 'shell', 'btw…', 'compact', 'clear']);
+    expect(names(agent, store, false, false, () => {})).toEqual(['shell', 'btw…', 'compact', 'compact on…', 'clear']);
+    expect(names(agent, store, true, false, () => {})).toEqual(['1 subagent', '162 files', 'One', 'shell', 'btw…', 'compact', 'compact on…', 'clear']);
   });
   it('attach… when the pane can give files to the session, before the commands', () => {
     const store = storeWith([{ id: 'shell', label: 'zsh' }]);
     let chosen = 0;
     const items = menuItems(agent, store, false, false, () => {}, () => chosen++);
-    expect(items.map((item) => item.name)).toEqual(['shell', 'attach…', 'btw…', 'compact', 'clear']);
+    expect(items.map((item) => item.name)).toEqual(['shell', 'attach…', 'btw…', 'compact', 'compact on…', 'clear']);
     items.find((item) => item.key === 'attach')?.run();
     expect(chosen).toBe(1);
     expect(names(agent, store, false, true, () => {}, () => chosen++)).toEqual(['shell']);
   });
   it('a shell for each kind, on Windows; none with a daemon that has none', () => {
-    expect(names(agent, storeWith([{ id: 'powershell', label: 'PowerShell' }, { id: 'bash', label: 'Git Bash' }]), false, false, () => {})).toEqual(['PowerShell', 'Git Bash', 'btw…', 'compact', 'clear']);
-    expect(names(agent, storeWith(undefined), false, false, () => {})).toEqual(['btw…', 'compact', 'clear']);
+    expect(names(agent, storeWith([{ id: 'powershell', label: 'PowerShell' }, { id: 'bash', label: 'Git Bash' }]), false, false, () => {})).toEqual(['PowerShell', 'Git Bash', 'btw…', 'compact', 'compact on…', 'clear']);
+    expect(names(agent, storeWith(undefined), false, false, () => {})).toEqual(['btw…', 'compact', 'compact on…', 'clear']);
   });
   it('every artifact, not the first few', () => {
     const many = { ...agent, artifacts: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ url: `https://claude.ai/artifact/${n}`, title: 'The same title', at: n })) } as unknown as Agent;
@@ -59,22 +59,24 @@ describe('what has no room in it', () => {
     const store = storeWith([{ id: 'shell', label: 'zsh' }]);
     let brought = 0;
     const items = menuItems(agent, store, false, false, () => {}, undefined, () => brought++);
-    expect(items.map((item) => item.name)).toEqual(['to the large pane', 'shell', 'btw…', 'compact', 'clear']);
+    expect(items.map((item) => item.name)).toEqual(['to the large pane', 'shell', 'btw…', 'compact', 'compact on…', 'clear']);
     items[0]!.run();
     expect(brought).toBe(1);
-    expect(names(agent, store, false, false, () => {}, undefined, () => brought++, false)).toEqual(['to the large pane']);
+    expect(names(agent, store, false, false, () => {}, undefined, () => brought++, false)).toEqual(['to the large pane', 'compact on…']);
     expect(names(agent, store, false, true, () => {}, undefined, () => brought++)).toEqual(['to the large pane', 'shell']);
     // Room for everything and no large place to go to: nothing, and no ⋯.
-    expect(names(agent, store, false, false, () => {}, undefined, undefined, false)).toEqual([]);
+    // /compact with what it keeps has no button in the header: it is always here for a session that takes commands.
+    expect(names(agent, store, false, false, () => {}, undefined, undefined, false)).toEqual(['compact on…']);
+    expect(names(agent, store, false, true, () => {}, undefined, undefined, false)).toEqual([]);
   });
   it('the way to another folder after the large pane, also when everything else has room; never for an ended session', () => {
     const store = storeWith([{ id: 'shell', label: 'zsh' }]);
     let moved = 0;
     const move = () => moved++;
-    expect(names(agent, store, false, false, () => {}, undefined, undefined, false, move)).toEqual(['to another folder…']);
-    expect(names(agent, store, false, false, () => {}, undefined, () => {}, false, move)).toEqual(['to the large pane', 'to another folder…']);
+    expect(names(agent, store, false, false, () => {}, undefined, undefined, false, move)).toEqual(['to another folder…', 'compact on…']);
+    expect(names(agent, store, false, false, () => {}, undefined, () => {}, false, move)).toEqual(['to the large pane', 'to another folder…', 'compact on…']);
     const folded = menuItems(agent, store, false, false, () => {}, undefined, undefined, true, move);
-    expect(folded.map((item) => item.name)).toEqual(['to another folder…', 'shell', 'btw…', 'compact', 'clear']);
+    expect(folded.map((item) => item.name)).toEqual(['to another folder…', 'shell', 'btw…', 'compact', 'compact on…', 'clear']);
     folded[0]!.run();
     expect(moved).toBe(1);
     expect(names(agent, store, false, true, () => {}, undefined, undefined, true, move)).toEqual(['shell']);
@@ -85,7 +87,7 @@ describe('what has no room in it', () => {
   it('/clear asks before it goes, and so does /btw', () => {
     const asked: string[] = [];
     for (const item of menuItems(agent, storeWith([{ id: 'shell', label: 'zsh' }]), true, false, (ask) => asked.push(ask))) if (item.name !== 'One') item.run();
-    expect(asked).toEqual(['btw', 'clear']);
+    expect(asked).toEqual(['btw', 'compact', 'clear']);
     expect(done).toEqual(['subagents', 'files', 'shell shell', 'compact']);
   });
 });

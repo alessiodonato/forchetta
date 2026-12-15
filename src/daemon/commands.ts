@@ -121,9 +121,9 @@ const DONE: CommandStatus[] = ['confermato', 'non-confermato', 'fallito'];
 /** A request of a team, a question from the menu of a selection, a notice of the guard: a text that goes as your words, typed and pasted. */
 const isText = (command: Pick<QueuedCommand, 'kind'>): boolean => command.kind === 'request' || command.kind === 'ask' || command.kind === 'free';
 
-/** What is typed: "/btw …", "/compact", or the whole text of a request. */
+/** What is typed: "/btw …", "/compact" or "/compact <what to keep>", or the whole text of a request. */
 export const commandText = (command: Pick<QueuedCommand, 'kind' | 'arg'>): string =>
-  command.kind === 'btw' ? `/btw ${command.arg ?? ''}` : isText(command) ? (command.arg ?? '') : `/${command.kind}`;
+  command.kind === 'btw' ? `/btw ${command.arg ?? ''}` : isText(command) ? (command.arg ?? '') : command.kind === 'compact' && command.arg ? `/compact ${command.arg}` : `/${command.kind}`;
 
 /** How the log calls it: a request by its number, not by its text. */
 const commandLabel = (command: Pick<QueuedCommand, 'kind' | 'arg' | 'request'>): string =>
@@ -241,14 +241,16 @@ export class Commander {
     if (kind !== 'btw' && kind !== 'compact' && kind !== 'clear') return { ok: false, error: `unknown command: ${kind}` };
     if (kind === 'clear' && confirmed !== true) return { ok: false, error: '/clear va confermato' };
     let question: string | undefined;
-    if (kind === 'btw') {
+    if (kind === 'btw' || (kind === 'compact' && typeof arg === 'string')) {
       // One line: a newline would be an Enter in the middle of the question.
       question = String(arg ?? '')
         .replace(/[\u0000-\u001f\u007f]+/g, ' ')
         .replace(/\s+/g, ' ')
         .trim();
-      if (!question) return { ok: false, error: 'the question is missing' };
-      if (Buffer.byteLength(question) > MAX_QUESTION_BYTES) return { ok: false, error: 'question too long' };
+      // What a /compact keeps is optional: empty, it is the plain command.
+      if (!question && kind === 'btw') return { ok: false, error: 'the question is missing' };
+      if (Buffer.byteLength(question) > MAX_QUESTION_BYTES) return { ok: false, error: kind === 'btw' ? 'question too long' : 'what to keep is too long' };
+      if (!question) question = undefined;
     }
     const command: QueuedCommand = { id: randomUUID(), kind, arg: question, status: 'in-coda', createdAt: this.now(), ...(fromSelection ? { afterSelection: this.now() } : {}) };
     agent.commands = [...(agent.commands ?? []), command];

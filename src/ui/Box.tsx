@@ -1,6 +1,7 @@
 import { memo } from 'preact/compat';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { type Agent, displayName, STATE_LABEL, type ToolFamily, type UsageLimits } from '../shared/agent.ts';
+import { type ContextBands, contextZone, zoneAdvice } from '../shared/context.ts';
 import {
   agoShort,
   CACHE_SOON_MS,
@@ -85,7 +86,7 @@ function summaryText(agent: Agent): string | undefined {
   return agent.summary?.text;
 }
 
-function ContextBar({ agent }: { agent: Agent }) {
+function ContextBar({ agent, bands }: { agent: Agent; bands: ContextBands }) {
   const context = agent.context;
   const share = context ? Math.min(1, Math.max(0, context.percent / 100)) : 0;
   const tokens = context?.tokens.toLocaleString('en-US');
@@ -95,8 +96,10 @@ function ContextBar({ agent }: { agent: Agent }) {
     : context.source === 'statusline'
       ? `${tokens} tokens in the context, of a window of ${window} (from Claude Code)`
       : `${tokens} tokens in the last request, of an estimated window of ${window} (data from arricurdAI)`;
+  const zone = contextZone(context, bands);
+  const advice = zoneAdvice(context, bands);
   return (
-    <div class="ctx" title={title} data-high={context && context.percent >= 80 ? '' : undefined}>
+    <div class="ctx" title={advice ? `${title}.\n${advice}` : title} data-zone={zone === 'ok' ? undefined : zone}>
       <div class="track">
         <div class="fill" style={{ transform: `scaleX(${share})` }}>
           <i class={agent.state === 'compacting' ? 'squeeze' : undefined} />
@@ -364,7 +367,7 @@ function BoxView({ agent, now, entering, onEntered, onOpen, store, crewLine, uns
       <SubagentRows agent={agent} now={now} store={store} />
       <CommandStatus agent={agent} store={store} now={now} />
       <ReopenButton agent={agent} store={store} />
-      <ContextBar agent={agent} />
+      <ContextBar agent={agent} bands={store.contextBands()} />
       <Meta agent={agent} now={now} store={store} />
       {openable && (
         <div class={`box-commands${commanding ? ' active' : ''}`}>

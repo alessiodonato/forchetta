@@ -138,6 +138,24 @@ describe('commands of the box', () => {
     expect(registry.agents.get(B)!.commands).toBeUndefined();
   });
 
+  it('/compact with what it keeps: on one line after the command, confirmed as the plain one', async () => {
+    setup();
+    expect(commander.enqueue(A, 'compact', 'Focus on: retries\nin src/api.ts').ok).toBe(true);
+    await settle();
+    expect(tmux.typed).toEqual([{ pane: '%1', text: '/compact Focus on: retries in src/api.ts' }]);
+    hook(A, { hook_event_name: 'PreCompact', trigger: 'manual' });
+    hook(A, { hook_event_name: 'PostCompact', trigger: 'manual' });
+    expect(registry.agents.get(A)!.commands![0]).toMatchObject({ status: 'confermato', reason: 'compaction done' });
+  });
+
+  it('/compact with nothing to keep is the plain command; too long, it does not go', async () => {
+    setup();
+    expect(commander.enqueue(A, 'compact', '   ').ok).toBe(true);
+    await settle();
+    expect(tmux.typed).toEqual([{ pane: '%1', text: '/compact' }]);
+    expect(commander.enqueue(B, 'compact', 'x'.repeat(1001))).toEqual({ ok: false, error: 'what to keep is too long' });
+  });
+
   it('says so when Claude Code starts a compaction and gives up on it (PreCompact, then no PostCompact)', async () => {
     setup();
     commander.enqueue(A, 'compact');

@@ -23,6 +23,7 @@ import { teamFileName, teamFileOf } from '../shared/team-file.ts';
 import { shell } from './connection.ts';
 import { openInTab } from './links.ts';
 import type { PracticeReport } from '../shared/practices.ts';
+import { CONTEXT_BANDS, type ContextBands } from '../shared/context.ts';
 import { cancelAsking, closePane, emptyPanes, openPane, type PaneState, prunePanes, replacePane, swapPanes, toLargePane, usePane } from './layout.ts';
 
 // What the page knows: the agents sent by the daemon, the open panes, whether the connection is up, whether the
@@ -747,6 +748,12 @@ export class Store {
   }
 
   /** The panel of a new session, to move this one to another folder: it closes once the new one has started. */
+  /** The bands of the context, as Settings has them (shared/context.ts). */
+  contextBands(): ContextBands {
+    const settings = this.state.system?.settings;
+    return settings?.contextSoon !== undefined && settings.contextWrap !== undefined ? { soon: settings.contextSoon, wrap: settings.contextWrap } : CONTEXT_BANDS;
+  }
+
   /** The panel of the best practices, for a folder; it checks it at once. */
   requestPractices(folder: string): void {
     this.set({ panelRequest: { which: 'practices', at: Date.now(), folder } });

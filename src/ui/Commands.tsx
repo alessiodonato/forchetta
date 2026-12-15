@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { type Agent, displayName, type QueuedCommand } from '../shared/agent.ts';
+import { compactFocus } from '../shared/context.ts';
 import { shortTokens } from '../shared/present.ts';
 import type { Store } from './store.ts';
 
@@ -14,13 +15,15 @@ const freeWhat = (command: QueuedCommand): string => (command.arg?.includes('let
 /** The last part of a folder: where a moved session went. */
 const folderName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
-/** "/btw why…", "/compact", "request #3", "question: why…": what the box calls a command. */
+/** "/btw why…", "/compact", "/compact add retries…", "request #3", "question: why…": what the box calls a command. */
 export const label = (command: QueuedCommand): string =>
   command.kind === 'exit' && command.movedTo !== undefined
     ? `/exit, moved to ${folderName(command.movedTo)}`
     : command.kind === 'btw'
       ? `/btw ${clip(command.arg ?? '', 32)}`
-      : command.kind === 'request'
+      : command.kind === 'compact' && command.arg
+        ? `/compact ${clip(command.arg.replace(/^Focus on: /, ''), 32)}`
+        : command.kind === 'request'
         ? `request #${command.request?.n ?? '?'}`
         : command.kind === 'ask'
           ? `question “${clip((command.arg ?? '').split('\n')[0] ?? '', 28)}”`
@@ -118,7 +121,7 @@ export function CommandStatus({ agent, store, now }: { agent: Agent; store: Stor
 }
 
 /** What a command asks before it goes: the question of /btw, the confirmation of /clear. */
-export type Ask = 'btw' | 'clear';
+export type Ask = 'btw' | 'clear' | 'compact';
 
 // Clicks and keys stay here: they must not open the box, nor reach a terminal.
 const stop = (event: Event): void => event.stopPropagation();
@@ -140,13 +143,45 @@ export function CommandButtons({ agent, store, onAsk }: { agent: Agent; store: S
   );
 }
 
-/** The field of /btw, or the confirmation of /clear. */
+/** The field of /btw, the one of /compact with what it keeps (its topic already written), or the confirmation of /clear. */
 export function CommandAsk({ agent, store, ask, onDone }: { agent: Agent; store: Store; ask: Ask; onDone: () => void }) {
-  const [question, setQuestion] = useState('');
+  const [question, setQuestion] = useState(() => (ask === 'compact' ? compactFocus(agent) : ''));
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (ask === 'btw') field.current?.focus();
+    if (ask === 'btw' || ask === 'compact') field.current?.focus();
   }, [ask]);
+
+  if (ask === 'compact') {
+    const send = (): void => {
+      store.command(agent.id, 'compact', question.trim());
+      onDone();
+    };
+    return (
+      <div class="command-bar" onClick={stop} onMouseDown={stop}>
+        <input
+          ref={field}
+          class="command-input"
+          type="text"
+          value={question}
+          maxLength={900}
+          aria-label="What the summary of /compact keeps"
+          placeholder="What the summary keeps (empty: all of it)"
+          onInput={(event) => setQuestion((event.target as HTMLInputElement).value)}
+          onKeyDown={(event) => {
+            event.stopPropagation();
+            if (event.key === 'Enter') send();
+            if (event.key === 'Escape') onDone();
+          }}
+        />
+        <button type="button" onClick={send}>
+          Compact
+        </button>
+        <button type="button" class="quiet" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    );
+  }
 
   if (ask === 'btw') {
     const send = (): void => {

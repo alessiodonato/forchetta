@@ -208,6 +208,8 @@ export const editableSettings = (config: Config, platform: Platform | undefined 
   guard: { ...config.guard },
   stallMin: config.stallMin,
   endedRetentionMin: config.endedRetentionMin,
+  contextSoon: config.context.soon,
+  contextWrap: config.context.wrap,
   autoRestart: config.restarts.auto,
   checkUpdates: config.updates.check,
   replace: config.panes.replace,

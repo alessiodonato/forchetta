@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { BAND_MAX, BAND_MIN } from '../shared/context.ts';
 import type { EditableSettings, FeatureRequest, OptionalFeature, SetupCheck, SystemInfo } from '../shared/system.ts';
 import { openLink } from './links.ts';
 import { askNotifications, notificationState } from './browser-shell.ts';
@@ -276,6 +277,13 @@ export function SettingsPanel({ store, onClose }: { store: Store; onClose: () =>
                 <span>A finished session stays in the list for</span>
                 <input id="setting-ended" type="number" min={1} max={1440} value={draft.endedRetentionMin} onInput={(event) => set({ endedRetentionMin: Number((event.target as HTMLInputElement).value) })} />
                 <span>minutes</span>
+              </label>
+              <label class="setting-row" for="setting-context-soon">
+                <span>The bar of the context says to wrap up soon past</span>
+                <input id="setting-context-soon" type="number" min={BAND_MIN} max={BAND_MAX} value={draft.contextSoon} onInput={(event) => set({ contextSoon: Number((event.target as HTMLInputElement).value) })} />
+                <span>%, and now past</span>
+                <input id="setting-context-wrap" type="number" min={BAND_MIN} max={BAND_MAX} aria-label="Wrap up now past this share of the context" value={draft.contextWrap} onInput={(event) => set({ contextWrap: Number((event.target as HTMLInputElement).value) })} />
+                <span>%</span>
               </label>
               {store.state.restarts && <label class="setting-check">
                 <input type="checkbox" checked={draft.autoRestart === true} onChange={(event) => set({ autoRestart: (event.target as HTMLInputElement).checked })} />

@@ -1,23 +1,22 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { type Agent, displayName } from '../shared/agent.ts';
+import { CONTEXT_BANDS, type ContextBands, contextZone } from '../shared/context.ts';
 import { percentText, shortTokens } from '../shared/present.ts';
 import { useReturnFocus } from './focus.ts';
 import { canOpen, type Store } from './store.ts';
 
-// One command to several sessions: /compact to all those over 80% of their context, say. Each session gets its
+// One command to several sessions: /compact to all those past the band of the context where it is time to wrap up
+// (shared/context.ts, 60% unless Settings says otherwise), say. Each session gets its
 // own command, as from its box: it waits until that session is ready, and /clear asks arricurdAI for the note
 // first when it can (daemon/commands.ts). The boxes show how each one goes.
-
-export const CONTEXT_THRESHOLD = 80;
 
 type Kind = 'compact' | 'clear' | 'btw';
 
 /** The sessions a command can go to: in the tmux of Forchetta, not ended. */
 export const commandable = (agents: readonly Agent[]): Agent[] => agents.filter((agent) => canOpen(agent));
 
-/** Those whose context fills at least the threshold of its window. */
-export const overThreshold = (agents: readonly Agent[], threshold = CONTEXT_THRESHOLD): Agent[] =>
-  commandable(agents).filter((agent) => (agent.context?.percent ?? 0) >= threshold);
+/** Those whose context is where it is time to wrap up. */
+export const overThreshold = (agents: readonly Agent[], bands: ContextBands = CONTEXT_BANDS): Agent[] => commandable(agents).filter((agent) => contextZone(agent.context, bands) === 'wrap');
 
 export function BroadcastButton({ agents, open, onToggle }: { agents: readonly Agent[]; open: boolean; onToggle: () => void }) {
   if (commandable(agents).length < 2 && !open) return null;
@@ -38,8 +37,9 @@ export function BroadcastPanel({ agents, store, onClose }: { agents: readonly Ag
   const targets = useMemo(() => commandable(agents), [agents]);
   const [kind, setKind] = useState<Kind>('compact');
   const [question, setQuestion] = useState('');
-  // At first: those over the threshold, the case this panel is for.
-  const [chosen, setChosen] = useState<Set<string>>(() => new Set(overThreshold(agents).map((agent) => agent.id)));
+  const bands = store.contextBands();
+  // At first: those past the band where it is time to wrap up, the case this panel is for.
+  const [chosen, setChosen] = useState<Set<string>>(() => new Set(overThreshold(agents, bands).map((agent) => agent.id)));
   const [confirming, setConfirming] = useState(false);
   const field = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
@@ -65,7 +65,7 @@ export function BroadcastPanel({ agents, store, onClose }: { agents: readonly Ag
     setChosen(new Set(agents.map((agent) => agent.id)));
     setConfirming(false);
   };
-  const over = overThreshold(targets);
+  const over = overThreshold(targets, bands);
   const ready = selected.length > 0 && (kind !== 'btw' || question.trim() !== '');
 
   const send = (): void => {
@@ -113,7 +113,7 @@ export function BroadcastPanel({ agents, store, onClose }: { agents: readonly Ag
           Sessions
         </span>
         <button type="button" class="chip" onClick={() => pick(over)} disabled={over.length === 0}>
-          context ≥ {CONTEXT_THRESHOLD}% ({over.length})
+          context ≥ {bands.wrap}% ({over.length})
         </button>
         <button type="button" class="chip" onClick={() => pick(targets)}>
           all ({targets.length})
@@ -128,7 +128,7 @@ export function BroadcastPanel({ agents, store, onClose }: { agents: readonly Ag
             <label>
               <input type="checkbox" checked={chosen.has(agent.id)} onChange={() => toggle(agent.id)} />
               <span class="broadcast-name">{displayName(agent)}</span>
-              <span class="broadcast-ctx" data-high={(agent.context?.percent ?? 0) >= CONTEXT_THRESHOLD ? '' : undefined}>
+              <span class="broadcast-ctx" data-high={contextZone(agent.context, bands) === 'wrap' ? '' : undefined}>
                 {agent.context ? `${percentText(agent.context)} · ${shortTokens(agent.context.tokens)}` : '—'}
               </span>
             </label>

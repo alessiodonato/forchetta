@@ -19,8 +19,9 @@ interface Item {
 
 /**
  * What the menu has: the way into the large place, when the pane can go there; the way to another folder, when the
- * session can move; the actions, when they have no room in the header (`folded`); and, when that is folded too, what
- * the session has to show.
+ * session can move; the best practices of its folder; /compact with what it keeps, which has no button in the header;
+ * the actions, when they have no room in the header (`folded`); and, when that is folded too, what the session has
+ * to show.
  */
 export function menuItems(
   agent: Agent,
@@ -38,7 +39,9 @@ export function menuItems(
   if (onLarge) items.push({ key: 'large', name: 'to the large pane', what: 'it swaps places with the one there', run: onLarge });
   if (onMove && !ended) items.push({ key: 'move', name: 'to another folder…', what: 'a new session there; this one closes once it has started', run: onMove });
   if (onPractices) items.push({ key: 'practices', name: 'best practices…', what: 'checks the Claude Code setup of its folder', run: onPractices });
-  if (!folded) return items;
+  const compactOn: Item = { key: 'compact-on', name: 'compact on…', what: 'its topic already written: read it, change it, then compact', run: () => onAsk('compact') };
+  // With the header unfolded it has no button there: here, after the rest. Folded, it goes after /compact.
+  if (!folded) return ended ? items : [...items, compactOn];
   if (withShown) {
     const subagents = agent.subagents?.length ?? 0;
     const files = agent.filesChanged ?? 0;
@@ -52,6 +55,7 @@ export function menuItems(
   items.push(
     { key: 'btw', name: 'btw…', what: 'a side question, kept out of the conversation', run: () => onAsk('btw') },
     { key: 'compact', name: 'compact', what: 'summarizes the conversation, frees context', run: () => store.command(agent.id, 'compact') },
+    compactOn,
     { key: 'clear', name: 'clear', what: 'a new conversation: asks first', run: () => onAsk('clear') },
   );
   return items;
@@ -59,8 +63,8 @@ export function menuItems(
 
 /**
  * Hidden, it is still here: the header is measured with nothing folded each time its labels change, and an open menu must
- * stay. It shows when the actions are folded (`folded`), when the pane can go into the large place, or when the session
- * can move to another folder.
+ * stay. It shows when the actions are folded (`folded`), and when it has something with no button in the header: the
+ * large place, another folder, the best practices, /compact with what it keeps.
  */
 export function PaneMenu({
   agent,
@@ -126,7 +130,7 @@ export function PaneMenu({
   // An ended session with nothing to show, or a header with room for everything and nowhere to go.
   if (items.length === 0) return null;
   const movable = onMove !== undefined && !ended;
-  const unfolded = [onLarge && 'to the large pane', movable && 'to another folder'].filter(Boolean).join(', ');
+  const unfolded = [onLarge && 'to the large pane', movable && 'to another folder', onPractices && 'best practices', !ended && 'compact on'].filter(Boolean).join(', ');
 
   return (
     <>
@@ -134,7 +138,7 @@ export function PaneMenu({
         ref={button}
         type="button"
         class="pane-more"
-        hidden={!folded && !onLarge && !movable}
+        hidden={!folded && !unfolded}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="More"

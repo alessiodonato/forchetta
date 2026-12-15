@@ -536,8 +536,13 @@ header.top {
   transform-origin: left center;
 }
 
-.ctx[data-high] .fill i {
+/* The bands of shared/context.ts: wrap up soon, then now. */
+.ctx[data-zone='soon'] .fill i {
   background: var(--accent);
+}
+
+.ctx[data-zone='wrap'] .fill i {
+  background: var(--red);
 }
 
 .pct {
