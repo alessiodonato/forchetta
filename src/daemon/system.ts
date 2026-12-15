@@ -182,17 +182,23 @@ function haikuFeature(inputs: SystemInputs): OptionalFeature {
   };
 }
 
+/** The daemon kept alive by macOS: its button restarts the daemon, under macOS or as before (cli/keepalive.ts). */
+export function keepaliveFeature(kept: boolean): OptionalFeature {
+  return {
+    id: 'keepalive',
+    on: kept,
+    label: 'Daemon kept alive by macOS',
+    why: kept ? 'macOS starts it at login and again if it stops by mistake' : 'off: the app or the CLI start the daemon when they need it',
+    ...(kept ? {} : { how: 'forchetta daemon keepalive on' }),
+    action: kept ? 'off' : 'on',
+  };
+}
+
 export function optionalFeatures(inputs: SystemInputs, platform: Platform | undefined = PLATFORM): OptionalFeature[] {
   const features: OptionalFeature[] = [
     ...arricurdaiFeatures(inputs),
     haikuFeature(inputs),
-    {
-      id: 'keepalive',
-      on: existsSync(launchAgentFile()),
-      label: 'Daemon kept alive by macOS',
-      why: existsSync(launchAgentFile()) ? 'macOS starts it at login and again if it stops by mistake' : 'off: the app or the CLI start the daemon when they need it',
-      ...(existsSync(launchAgentFile()) ? {} : { how: 'forchetta daemon keepalive on' }),
-    },
+    keepaliveFeature(existsSync(launchAgentFile())),
   ];
   // launchd keeps the daemon alive, and only a Mac has it.
   return platform === 'macos' ? features : features.filter((feature) => feature.id !== 'keepalive');

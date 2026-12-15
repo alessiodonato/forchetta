@@ -1,6 +1,6 @@
 import { execFile, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, existsSync, openSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { migrateData, readDataJson, writeDataJson } from '../shared/data-file.ts';
 import { uptime } from 'node:os';
@@ -90,7 +90,8 @@ import { endedAtShutdown, endedByRestart } from '../shared/reopen.ts';
 import { displayName, type GuardHold } from '../shared/agent.ts';
 import { haikuComplete, Summarizer } from './summarizer.ts';
 import { forgetKey, keyOf, savedKey, saveKey } from './anthropic-key.ts';
-import { cleanFeatureRequest, type FeatureHands, type FeatureResult, setFeature } from './features.ts';
+import { cleanFeatureRequest, type FeatureHands, type FeatureResult, keepaliveArgs, setFeature } from './features.ts';
+import { launchAgentFile } from './launch-agent.ts';
 import { Limits } from './limits.ts';
 import { Terminals } from './terminals.ts';
 
@@ -1075,8 +1076,25 @@ function main(): void {
           hub?.settingsChanged();
         },
       },
+      ...(PLATFORM === 'macos' ? { keepalive: { on: () => existsSync(launchAgentFile()), handOver: handOverKeepalive } } : {}),
       log,
     };
+  }
+  /** The button of the daemon kept alive by macOS: the CLI takes over, stops this daemon and starts the next one. */
+  function handOverKeepalive(on: boolean): FeatureResult {
+    let out: number | undefined;
+    try {
+      out = openSync(paths.log, 'a', 0o600);
+      // Detached, in a group of its own: it outlives this daemon, which it stops (and which launchd stops, turned off).
+      const child = spawn(resolveTool('node', config), keepaliveArgs(paths.cliJs, on), { detached: true, stdio: ['ignore', 'ignore', out], env: daemonEnv(process.env), cwd: paths.varDir });
+      child.unref();
+      log(`the daemon kept alive by macOS turned ${on ? 'on' : 'off'} from Settings: forchetta daemon keepalive ${on ? 'on' : 'off'} restarts it`);
+      return { ok: true, restarting: true };
+    } catch (error) {
+      return { ok: false, error: `forchetta daemon keepalive did not start: ${error instanceof Error ? error.message : String(error)}` };
+    } finally {
+      if (out !== undefined) closeSync(out);
+    }
   }
   /** The buttons of arricurdAI and of its note, in var/config.json and in the configuration that runs. */
   function saveFeatures(patch: { arricurdai?: boolean; clearNote?: boolean }): void {

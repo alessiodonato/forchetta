@@ -2,8 +2,9 @@ import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { cleanKey, forgetKey, keyOf, savedKey, saveKey } from '../src/daemon/anthropic-key.ts';
-import { cleanFeatureRequest, type FeatureHands, type FeatureResult, setFeature } from '../src/daemon/features.ts';
-import { optionalFeatures, type SystemInputs } from '../src/daemon/system.ts';
+import { keepaliveOff, keepaliveOn, type KeepaliveSteps } from '../src/cli/keepalive.ts';
+import { cleanFeatureRequest, type FeatureHands, type FeatureResult, keepaliveArgs, setFeature } from '../src/daemon/features.ts';
+import { keepaliveFeature, optionalFeatures, type SystemInputs } from '../src/daemon/system.ts';
 import { DEFAULT_CONFIG, loadConfig } from '../src/shared/config.ts';
 import type { ServerMessage } from '../src/daemon/hub.ts';
 import type { FeatureRequest } from '../src/shared/system.ts';
@@ -295,5 +296,110 @@ describe('the buttons of arricurdAI and of its note', () => {
     expect(store.state.settings).toEqual({ replace: 'lru', arricurdaiNotes: false });
     store.apply({ type: 'today', now: 3 });
     expect(store.state.today).toBeUndefined();
+  });
+});
+
+describe('the daemon kept alive by macOS', () => {
+  /** A daemon that answers or not, and steps that write down what they were asked to do. */
+  function launchd(options: { running?: boolean; install?: { ok: true } | { ok: false; error: string }; was?: boolean; comesUp?: boolean } = {}) {
+    const done: string[] = [];
+    let running = options.running ?? true;
+    const daemon = { port: 47821, token: 't', pid: 1, startedAt: 0, version: '0.13.5' };
+    const steps: KeepaliveSteps = {
+      running: async () => (running ? daemon : undefined),
+      stop: async () => {
+        done.push('stop');
+        running = false;
+      },
+      install: () => {
+        done.push('install');
+        const result = options.install ?? { ok: true };
+        if (result.ok && options.comesUp !== false) running = true;
+        return result;
+      },
+      remove: () => {
+        done.push('remove');
+        if (options.was !== false) running = false;
+        return { ok: true, was: options.was ?? true };
+      },
+      start: async () => {
+        done.push('start');
+        running = true;
+        return daemon;
+      },
+      sleep: async () => {},
+    };
+    return { steps, done };
+  }
+
+  it('turned on: the daemon of now stops first, and the one of macOS takes its place', async () => {
+    const at = launchd();
+    expect(await keepaliveOn(at.steps)).toEqual({ ok: true, started: { port: 47821, token: 't', pid: 1, startedAt: 0, version: '0.13.5' } });
+    expect(at.done).toEqual(['stop', 'install']);
+    const none = launchd({ running: false });
+    expect(await keepaliveOn(none.steps)).toMatchObject({ ok: true });
+    expect(none.done).toEqual(['install']);
+  });
+
+  it('turned on, when macOS does not take it: the LaunchAgent goes, and the daemon starts as before', async () => {
+    const at = launchd({ install: { ok: false, error: 'launchctl bootstrap: 5: Input/output error' } });
+    expect(await keepaliveOn(at.steps)).toEqual({ ok: false, error: 'launchctl bootstrap: 5: Input/output error' });
+    expect(at.done).toEqual(['stop', 'install', 'remove', 'start']);
+  });
+
+  it('turned off: macOS lets it go, and the daemon starts as before; nothing starts when it was off', async () => {
+    const at = launchd();
+    expect(await keepaliveOff(at.steps)).toEqual({ ok: true, was: true });
+    expect(at.done).toEqual(['remove', 'start']);
+    const was = launchd({ was: false });
+    expect(await keepaliveOff(was.steps)).toEqual({ ok: true, was: false });
+    expect(was.done).toEqual(['remove']);
+  });
+
+  it('its button hands over to the CLI, and does nothing when it is already as asked', async () => {
+    const handed: boolean[] = [];
+    let kept = false;
+    const given: FeatureHands = {
+      ...hands().given,
+      keepalive: {
+        on: () => kept,
+        handOver: (on) => {
+          handed.push(on);
+          return { ok: true, restarting: true };
+        },
+      },
+    };
+    expect(await setFeature({ id: 'keepalive', on: true }, given)).toEqual({ ok: true, restarting: true });
+    kept = true;
+    expect(await setFeature({ id: 'keepalive', on: true }, given)).toEqual({ ok: true });
+    expect(await setFeature({ id: 'keepalive', on: false }, given)).toEqual({ ok: true, restarting: true });
+    expect(handed).toEqual([true, false]);
+    // Off a Mac there is none.
+    expect(await setFeature({ id: 'keepalive', on: true }, hands().given)).toEqual({ ok: false, error: expect.stringContaining('cannot') });
+    expect(keepaliveArgs('/opt/forchetta/dist/cli.js', true)).toEqual(['/opt/forchetta/dist/cli.js', 'daemon', 'keepalive', 'on']);
+    expect(keepaliveArgs('/opt/forchetta/dist/cli.js', false)).toEqual(['/opt/forchetta/dist/cli.js', 'daemon', 'keepalive', 'off']);
+  });
+
+  it('in Settings: a button that turns it on or off, and the command for forchetta doctor', () => {
+    expect(keepaliveFeature(false)).toMatchObject({ id: 'keepalive', on: false, action: 'on', how: 'forchetta daemon keepalive on' });
+    expect(keepaliveFeature(true)).toMatchObject({ id: 'keepalive', on: true, action: 'off' });
+    expect(keepaliveFeature(true)).not.toHaveProperty('how');
+  });
+
+  it('in the page: a button that restarts the daemon says so, and the hello of the next daemon is noted', () => {
+    const store = new Store();
+    store.apply({ type: 'hello', now: 1, agents: [], settings: { replace: 'lru', arricurdaiNotes: false } });
+    const first = store.state.helloAt;
+    expect(first).toEqual(expect.any(Number));
+    store.send = () => true;
+    store.setFeature({ id: 'keepalive', on: true });
+    store.apply({ type: 'featureSet', now: 2, ok: true, restarting: true });
+    expect(store.state.featureSet).toMatchObject({ id: 'keepalive', on: true, busy: false, ok: true, restarting: true });
+    // The connection goes with the daemon: an answer that came is not dropped.
+    store.setConnected(true);
+    store.setConnected(false);
+    expect(store.state.featureSet).toMatchObject({ ok: true, restarting: true });
+    store.apply({ type: 'hello', now: 3, agents: [], settings: { replace: 'lru', arricurdaiNotes: false } });
+    expect(store.state.helloAt).toBeGreaterThanOrEqual(first ?? 0);
   });
 });

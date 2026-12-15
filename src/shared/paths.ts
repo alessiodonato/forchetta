@@ -135,6 +135,8 @@ export interface Paths {
   /** Windows: the sessions that run, one file each, with the pipe of their host. */
   sessionsDir: string;
   daemonJs: string;
+  /** The CLI, which the daemon runs for a button of Settings that restarts it (`forchetta daemon keepalive`). */
+  cliJs: string;
 }
 
 export function pathsFor(varDir: string, root = ROOT, windows = WINDOWS): Paths {
@@ -182,6 +184,7 @@ export function pathsFor(varDir: string, root = ROOT, windows = WINDOWS): Paths 
     sessionsDir: join(varDir, 'run', 'sessions'),
     teamMcpJs: join(root, 'dist', 'team-mcp.js'),
     daemonJs: join(root, 'dist', 'daemon.js'),
+    cliJs: join(root, 'dist', 'cli.js'),
   };
 }
 

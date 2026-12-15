@@ -115,6 +115,9 @@ function Feature({ feature, store, varDir }: { feature: OptionalFeature; store: 
     }
   }, [said]);
   const turn = (on: boolean, extra: Partial<FeatureRequest> = {}): void => store.setFeature({ id: feature.id, on, ...extra });
+  // A button that restarts the daemon (the daemon kept alive by macOS): until the new daemon says hello, it waits.
+  const handover = said?.ok && said.restarting && feature.on !== said.on ? said : undefined;
+  const back = handover !== undefined && store.state.connected && (store.state.helloAt ?? 0) > handover.at;
   return (
     <li class={feature.on ? 'on' : 'off'}>
       <span class={`feature-state ${feature.on ? 'on' : 'off'}`}>{feature.on ? 'on' : 'off'}</span>
@@ -133,7 +136,7 @@ function Feature({ feature, store, varDir }: { feature: OptionalFeature; store: 
             <button
               type="button"
               class="chip"
-              disabled={busy}
+              disabled={busy || (handover !== undefined && !back)}
               aria-label={`${featureButtonText(feature.action, false)}: ${feature.label}`}
               onClick={() => (feature.action === 'on' && feature.needsKey ? setAsking(true) : turn(feature.action === 'on'))}
             >
@@ -182,6 +185,17 @@ function Feature({ feature, store, varDir }: { feature: OptionalFeature; store: 
         {said?.error ? (
           <span class="setup-fix">
             <span class="error-text">{said.error}</span>
+          </span>
+        ) : null}
+        {handover ? (
+          <span class="setup-fix" role="status">
+            {back ? (
+              <span class="error-text">
+                It did not go: <code>forchetta doctor</code> shows why, from the log.
+              </span>
+            ) : (
+              `The daemon restarts${handover.on ? ', kept alive by macOS' : ''}: this page comes back by itself, and the sessions go on.`
+            )}
           </span>
         ) : null}
       </span>

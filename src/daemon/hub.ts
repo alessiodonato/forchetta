@@ -45,7 +45,7 @@ export type ServerMessage =
   /** How saving the settings went, for the window that asked; what takes effect only after a restart. */
   | { type: 'settingsSaved'; now: number; ok: boolean; error?: string; restart?: string[] }
   /** How the button of an optional feature went, for the window that asked; the system that follows shows the feature. */
-  | { type: 'featureSet'; now: number; ok: boolean; error?: string }
+  | { type: 'featureSet'; now: number; ok: boolean; error?: string; restarting?: boolean }
   /** What you selected with the mouse in a pane, for the window where you did it. */
   | { type: 'selection'; now: number; agentId: string; text: string }
   /** How a question or a text from the menu of a selection went: queued, put in the prompt, or why not. */
@@ -237,7 +237,7 @@ export interface HubOptions {
   /** The settings of the panel Settings, checked and saved in var/config.json. */
   onSaveSettings?: (settings: unknown) => { ok: true; restart: string[] } | { ok: false; error: string };
   /** A button of an optional feature in Settings (daemon/features.ts). */
-  onSetFeature?: (feature: unknown) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onSetFeature?: (feature: unknown) => Promise<{ ok: true; restarting?: boolean } | { ok: false; error: string }>;
   /** A command from a box, or the cancel of one still waiting. */
   onCommand?: (message: Extract<ClientMessage, { type: 'command' | 'cancel' }>) => void;
   /** A search in the earlier sessions of a project. */

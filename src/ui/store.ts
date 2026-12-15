@@ -137,8 +137,13 @@ export interface UiState {
   needsOpen?: boolean;
   /** Saving the settings from their panel: under way, or how it went (and what waits for a restart). */
   settingsSave?: { busy: boolean; ok?: boolean; error?: string; restart?: string[]; at: number };
-  /** The button of an optional feature in Settings: which one, under way, or how it went. Never the key that went with it. */
-  featureSet?: { id: OptionalFeature['id']; on: boolean; busy: boolean; ok?: boolean; error?: string; at: number };
+  /**
+   * The button of an optional feature in Settings: which one, under way, or how it went; restarting, the daemon hands
+   * over to another one. Never the key that went with it.
+   */
+  featureSet?: { id: OptionalFeature['id']; on: boolean; busy: boolean; ok?: boolean; error?: string; restarting?: boolean; at: number };
+  /** When the last hello of a daemon came: after a restart, what the page knows is of the new daemon. */
+  helloAt?: number;
 }
 
 /**
@@ -291,7 +296,7 @@ export class Store {
     }
     if (message.type === 'featureSet') {
       const asked = this.state.featureSet;
-      if (asked) this.set({ featureSet: { id: asked.id, on: asked.on, busy: false, ok: message.ok, ...(message.error ? { error: message.error } : {}), at: Date.now() } });
+      if (asked) this.set({ featureSet: { id: asked.id, on: asked.on, busy: false, ok: message.ok, ...(message.error ? { error: message.error } : {}), ...(message.restarting ? { restarting: true } : {}), at: Date.now() } });
       return;
     }
     if (message.type === 'promptsSaved') {
@@ -503,6 +508,7 @@ export class Store {
         extra.roles = message.roles ?? [];
         setCustomSkills(message.skills ?? []);
         extra.customSkills = message.skills ?? [];
+        extra.helloAt = Date.now();
         break;
       case 'agents':
         for (const agent of message.agents) {

@@ -20,6 +20,7 @@ import { teamCommand } from './team.ts';
 import { reportCommand } from './report.ts';
 import { doctorCommand } from './doctor.ts';
 import { installLaunchAgent, launchAgentFile, removeLaunchAgent } from '../daemon/launch-agent.ts';
+import { keepaliveOff, keepaliveOn, type KeepaliveSteps } from './keepalive.ts';
 import { existsSync } from 'node:fs';
 
 // Everything written goes out before the exit: into a pipe, process.exit() would cut it at 64 KB.
@@ -90,24 +91,27 @@ async function daemonCommand(action: string | undefined, rest: readonly string[]
       const wanted = rest[0];
       if (PLATFORM !== 'macos') throw new UserError('keepalive is only on a Mac, where launchd does it', 'here `forchetta open` and `forchetta run claude` start the daemon when it is off');
       if (wanted !== 'on' && wanted !== 'off') throw new UserError('keepalive is on or off', 'for example `forchetta daemon keepalive on`');
+      const node = resolveTool('node', loadConfig());
+      const steps: KeepaliveSteps = {
+        running: runningDaemon,
+        stop: async (info) => {
+          await api(info, 'POST', '/api/shutdown');
+        },
+        install: () => installLaunchAgent(node),
+        remove: removeLaunchAgent,
+        start: () => ensureDaemon(node),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      };
       if (wanted === 'off') {
-        const removed = removeLaunchAgent();
+        const removed = await keepaliveOff(steps);
         if (!removed.ok) throw new UserError(removed.error);
         io.stdout(`${s.mark('✓', 'green', removed.was ? 'macOS no longer keeps the daemon alive.' : 'It was off.')} ${s.dim('The app and the CLI start it when they need it.')}\n`);
-        if (removed.was) await ensureDaemon(resolveTool('node', loadConfig()));
         return 0;
       }
       // The daemon that runs now is stopped first: the one of macOS takes its place at once.
-      const info = await runningDaemon();
-      if (info) {
-        await api(info, 'POST', '/api/shutdown');
-        for (let attempt = 0; attempt < 30 && (await runningDaemon()); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
-      }
-      const installed = installLaunchAgent(resolveTool('node', loadConfig()));
-      if (!installed.ok) throw new UserError(installed.error, `see ${tildify(launchAgentFile())}`);
-      let started: Awaited<ReturnType<typeof runningDaemon>>;
-      for (let attempt = 0; attempt < 50 && !(started = await runningDaemon()); attempt++) await new Promise((resolve) => setTimeout(resolve, 100));
-      io.stdout(`${s.mark('✓', 'green', `macOS keeps the daemon alive: it starts it at login and again if it stops by mistake${started ? ` ${s.dim(`(pid ${started.pid})`)}` : ''}.`)}\n  ${code('`forchetta daemon stop` still stops it; `forchetta daemon keepalive off` undoes this.', s)}\n`);
+      const done = await keepaliveOn(steps);
+      if (!done.ok) throw new UserError(`macOS did not take the LaunchAgent: ${done.error}`, 'the daemon started again as before; `forchetta doctor` shows the log');
+      io.stdout(`${s.mark('✓', 'green', `macOS keeps the daemon alive: it starts it at login and again if it stops by mistake${done.started ? ` ${s.dim(`(pid ${done.started.pid})`)}` : ''}.`)}\n  ${code('`forchetta daemon stop` still stops it; `forchetta daemon keepalive off` undoes this.', s)}\n`);
       return 0;
     }
     case undefined:

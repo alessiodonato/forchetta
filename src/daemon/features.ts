@@ -28,7 +28,8 @@ export function cleanFeatureRequest(input: unknown): { request: FeatureRequest }
   return { request };
 }
 
-export type FeatureResult = { ok: true } | { ok: false; error: string };
+/** restarting: the daemon hands over to another one (the daemon kept alive by macOS), and the page comes back to that. */
+export type FeatureResult = { ok: true; restarting?: boolean } | { ok: false; error: string };
 
 export interface FeatureHands {
   haiku: {
@@ -53,12 +54,23 @@ export interface FeatureHands {
     /** Saves "features.clearNote". */
     setNote: (on: boolean) => void;
   };
+  /** Only on a Mac: the LaunchAgent of the daemon (daemon/launch-agent.ts). */
+  keepalive?: {
+    on: () => boolean;
+    /** Runs `forchetta daemon keepalive on|off`, which stops this daemon and starts the next one. */
+    handOver: (on: boolean) => FeatureResult;
+  };
   log: (message: string, level?: 'info' | 'warn' | 'error') => void;
 }
 
 export async function setFeature(request: FeatureRequest, hands: FeatureHands): Promise<FeatureResult> {
   if (request.id === 'haiku') return setHaiku(request, hands);
   if ((request.id === 'arricurdai' || request.id === 'notes') && hands.arricurdai) return await setArricurdai(request, hands.arricurdai, hands.log);
+  if (request.id === 'keepalive' && hands.keepalive) {
+    // Already as asked (a second window, a second click): nothing restarts.
+    if (hands.keepalive.on() === request.on) return { ok: true };
+    return hands.keepalive.handOver(request.on);
+  }
   return { ok: false, error: 'Forchetta cannot turn this on or off from Settings' };
 }
 
@@ -98,3 +110,6 @@ async function setHaiku(request: FeatureRequest, hands: FeatureHands): Promise<F
   hands.log('Haiku summaries turned on from Settings');
   return { ok: true };
 }
+
+/** What the daemon runs for the button of the daemon kept alive by macOS: the CLI, as you would in a terminal. */
+export const keepaliveArgs = (cliJs: string, on: boolean): string[] => [cliJs, 'daemon', 'keepalive', on ? 'on' : 'off'];
