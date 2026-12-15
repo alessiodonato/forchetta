@@ -363,6 +363,15 @@ export class Registry {
     this.changed(agent);
   }
 
+  /** The Haiku summaries turned off: no box keeps a line of Haiku, and each takes the one of its next event. */
+  dropModelSummaries(): void {
+    for (const agent of this.agents.values()) {
+      if (agent.summary?.source !== 'haiku') continue;
+      delete agent.summary;
+      this.changed(agent);
+    }
+  }
+
   /** Ends the agents whose process is gone. Cheap: one signal 0 for each pid. */
   checkAlive(alive: (pid: number) => boolean): boolean {
     const now = this.now();

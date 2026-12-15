@@ -16,7 +16,7 @@ import { cleanSelection } from '../shared/selection.ts';
 import { setCustomSkills, type SkillInfo } from '../shared/skills.ts';
 import type { ScheduledTask } from '../shared/scheduled.ts';
 import { isShellId, type ShellInfo, type ShellKind } from '../shared/shells.ts';
-import type { EditableSettings, SystemInfo } from '../shared/system.ts';
+import type { EditableSettings, FeatureRequest, OptionalFeature, SystemInfo } from '../shared/system.ts';
 import type { UpdateInfo } from '../shared/updates.ts';
 import { panesBefore } from './reload.ts';
 import { teamFileName, teamFileOf } from '../shared/team-file.ts';
@@ -137,6 +137,8 @@ export interface UiState {
   needsOpen?: boolean;
   /** Saving the settings from their panel: under way, or how it went (and what waits for a restart). */
   settingsSave?: { busy: boolean; ok?: boolean; error?: string; restart?: string[]; at: number };
+  /** The button of an optional feature in Settings: which one, under way, or how it went. Never the key that went with it. */
+  featureSet?: { id: OptionalFeature['id']; on: boolean; busy: boolean; ok?: boolean; error?: string; at: number };
 }
 
 /**
@@ -195,7 +197,7 @@ function loadSeen(): Record<string, number> | undefined {
 export const canOpen = (agent: Agent | undefined): boolean => agent !== undefined && agent.control.kind === 'tmux' && agent.state !== 'ended';
 
 /** The actions of the page that wait for an answer of the daemon, each with its busy flag. */
-const BUSY_KEYS = ['recall', 'selectionSend', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'describe', 'autoEdit', 'reopening'] as const satisfies readonly (keyof UiState)[];
+const BUSY_KEYS = ['recall', 'selectionSend', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'featureSet', 'describe', 'autoEdit', 'reopening'] as const satisfies readonly (keyof UiState)[];
 
 /** What an action says when the daemon was not there to take it. */
 export const NOT_SENT = 'not sent: the daemon of Forchetta is not connected (the page reconnects by itself; try again in a moment)';
@@ -281,6 +283,11 @@ export class Store {
       // The app reads the shortcut again from the configuration.
       if (message.ok) shell()?.postMessage({ type: 'settingsSaved' });
       this.set({ settingsSave: { busy: false, ok: message.ok, ...(message.error ? { error: message.error } : {}), ...(message.restart?.length ? { restart: message.restart } : {}), at: Date.now() } });
+      return;
+    }
+    if (message.type === 'featureSet') {
+      const asked = this.state.featureSet;
+      if (asked) this.set({ featureSet: { id: asked.id, on: asked.on, busy: false, ok: message.ok, ...(message.error ? { error: message.error } : {}), at: Date.now() } });
       return;
     }
     if (message.type === 'promptsSaved') {
@@ -1038,6 +1045,12 @@ export class Store {
   saveSettings(settings: EditableSettings): void {
     this.set({ settingsSave: { busy: true, at: Date.now() } });
     this.send({ type: 'saveSettings', settings });
+  }
+
+  /** A button of an optional feature in Settings (daemon/features.ts): the system that follows shows the feature as it is. */
+  setFeature(request: FeatureRequest): void {
+    this.set({ featureSet: { id: request.id, on: request.on, busy: true, at: Date.now() } });
+    this.send({ type: 'setFeature', feature: request });
   }
 
   /** The checks of the installation again (after `forchetta hooks install` in a terminal, say). */

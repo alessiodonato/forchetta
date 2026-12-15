@@ -89,6 +89,8 @@ import { Restarter } from './restarts.ts';
 import { endedAtShutdown, endedByRestart } from '../shared/reopen.ts';
 import { displayName, type GuardHold } from '../shared/agent.ts';
 import { haikuComplete, Summarizer } from './summarizer.ts';
+import { forgetKey, keyOf, savedKey, saveKey } from './anthropic-key.ts';
+import { cleanFeatureRequest, type FeatureHands, type FeatureResult, setFeature } from './features.ts';
 import { Limits } from './limits.ts';
 import { Terminals } from './terminals.ts';
 
@@ -151,6 +153,8 @@ function main(): void {
   let hookSeen = false;
   let hooksListening = false;
   let haikuOn = false;
+  /** The Anthropic API refused the key: Settings asks for another one. */
+  let haikuRefused = false;
   const readClaudeVersion = (): void => {
     if (!claude) return;
     execFile(claude, ['--version'], { encoding: 'utf8', timeout: 10_000, windowsHide: true }, (_error, stdout) => {
@@ -745,6 +749,10 @@ function main(): void {
         arricurdai,
         notesSupported,
         haikuOn,
+        haiku: (() => {
+          const key = keyOf();
+          return { wanted: config.summaries.haiku, ...(key ? { key: key.from } : {}), saved: savedKey() !== undefined, ...(haikuRefused ? { refused: true } : {}) };
+        })(),
         socket: WINDOWS ? hooksListening : server.hooks.listening,
         hookSeen,
         sessions: [...registry.agents.values()].filter((agent) => agent.state !== 'ended').length,
@@ -763,13 +771,13 @@ function main(): void {
       }
       // Saved over what the file has (paths of the tools, context windows…): only these fields change.
       const stored = loadConfig(paths.config, log);
-      const saved = { ...stored, guard: next.guard, stallMin: next.stallMin, endedRetentionMin: next.endedRetentionMin, restarts: { auto: next.autoRestart }, updates: { check: next.checkUpdates }, panes: { replace: next.replace }, hotkey: next.hotkey, port: next.port, summaries: { ...stored.summaries, haiku: next.haiku } };
+      const saved = { ...stored, guard: next.guard, stallMin: next.stallMin, endedRetentionMin: next.endedRetentionMin, restarts: { auto: next.autoRestart }, updates: { check: next.checkUpdates }, panes: { replace: next.replace }, hotkey: next.hotkey, port: next.port };
       try {
         saveConfig(saved);
       } catch (error) {
         return { ok: false, error: `not saved: ${String(error)}` };
       }
-      // What takes effect now: the guard, the times, the panes. The port and Haiku wait for a restart.
+      // What takes effect now: the guard, the times, the panes. The port waits for a restart.
       config.guard = next.guard;
       config.stallMin = next.stallMin;
       config.endedRetentionMin = next.endedRetentionMin;
@@ -784,6 +792,11 @@ function main(): void {
       const restart = needsRestart(before, next);
       log(`settings saved from the app${restart.length > 0 ? ` (after a restart: ${restart.join(', ')})` : ''}`);
       return { ok: true, restart };
+    },
+    onSetFeature: async (input) => {
+      const checked = cleanFeatureRequest(input);
+      if ('error' in checked) return { ok: false, error: checked.error };
+      return setFeature(checked.request, featureHands());
     },
     onCommand: (message) => {
       if (message.type === 'cancel') {
@@ -982,25 +995,59 @@ function main(): void {
     },
   });
 
-  if (config.summaries.haiku) {
-    const key = process.env.FORCHETTA_ANTHROPIC_API_KEY;
-    if (!key) {
-      log('Haiku summaries are on in the configuration, but FORCHETTA_ANTHROPIC_API_KEY is not set: they stay off', 'warn');
-    } else {
-      void haikuComplete(key, config.summaries.model).then(
-        (complete) => {
-          haikuOn = true;
-          summarizer = new Summarizer({
-            complete,
-            minIntervalMs: config.summaries.minIntervalSec * 1000,
-            onSummary: (agentId, text) => registry.setModelSummary(agentId, text),
-            log,
-          });
-          log(`Haiku summaries on (${config.summaries.model}, at most every ${config.summaries.minIntervalSec} s per session)`);
+  // The Haiku summaries, on at the start when the configuration says so, and from their button in Settings.
+  async function startHaiku(key: string): Promise<FeatureResult> {
+    try {
+      const complete = await haikuComplete(key, config.summaries.model);
+      summarizer?.stop();
+      summarizer = new Summarizer({
+        complete,
+        minIntervalMs: config.summaries.minIntervalSec * 1000,
+        onSummary: (agentId, text) => registry.setModelSummary(agentId, text),
+        onRefused: () => {
+          haikuOn = false;
+          haikuRefused = true;
+          hub?.systemChanged();
         },
-        (error: unknown) => log(`Haiku summaries not available: ${String(error)}`, 'warn'),
-      );
+        log,
+      });
+      haikuOn = true;
+      haikuRefused = false;
+      log(`Haiku summaries on (${config.summaries.model}, at most every ${config.summaries.minIntervalSec} s per session)`);
+      return { ok: true };
+    } catch (error) {
+      log(`Haiku summaries not available: ${String(error)}`, 'warn');
+      return { ok: false, error: `the summaries did not start: ${error instanceof Error ? error.message : String(error)}` };
     }
+  }
+  function stopHaiku(): void {
+    summarizer?.stop();
+    summarizer = undefined;
+    haikuOn = false;
+    haikuRefused = false;
+    registry.dropModelSummaries();
+  }
+  function featureHands(): FeatureHands {
+    return {
+      haiku: {
+        key: () => keyOf()?.key,
+        saveKey: (key) => saveKey(key),
+        forgetKey: () => void forgetKey(),
+        want: (on) => {
+          config.summaries.haiku = on;
+          const stored = loadConfig(paths.config, log);
+          saveConfig({ ...stored, summaries: { ...stored.summaries, haiku: on } });
+        },
+        start: startHaiku,
+        stop: stopHaiku,
+      },
+      log,
+    };
+  }
+  if (config.summaries.haiku) {
+    const key = keyOf();
+    if (!key) log('Haiku summaries are on in the configuration, but there is no key (Settings, or FORCHETTA_ANTHROPIC_API_KEY): they stay off', 'warn');
+    else void startHaiku(key.key);
   }
 
   let reconciling = false;

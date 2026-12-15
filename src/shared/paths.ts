@@ -80,6 +80,8 @@ export interface Paths {
    */
   hooksSocket: string;
   config: string;
+  /** The Anthropic API key of the Haiku summaries, typed in Settings (daemon/anthropic-key.ts): a file of its own, readable only by you. */
+  anthropicKey: string;
   state: string;
   teams: string;
   /** The teams of agents, one file each (daemon/crews.ts). */
@@ -141,6 +143,7 @@ export function pathsFor(varDir: string, root = ROOT, windows = WINDOWS): Paths 
     daemonInfo: join(varDir, 'daemon.json'),
     hooksSocket: join(varDir, windows ? 'hooks-pipe.json' : 'hooks.sock'),
     config: join(varDir, 'config.json'),
+    anthropicKey: join(varDir, 'anthropic-key'),
     state: join(varDir, 'state.json'),
     teams: join(varDir, 'teams.json'),
     crews: join(varDir, 'crews'),

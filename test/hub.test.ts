@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import { Hub, type ServerMessage } from '../src/daemon/hub.ts';
 import { Registry } from '../src/daemon/registry.ts';
@@ -22,6 +22,7 @@ const menuCalls: string[] = [];
 let savedPrompts: unknown = [{ name: 'Explain', text: 'Explain:\n{selection}', mode: 'ask' }];
 const FAILED_UPDATE = { failed: { at: 1_794_000_000_000, from: '2.1.322', status: 'install_failed' } };
 const foldersAsked: (string | undefined)[] = [];
+const featuresAsked: unknown[] = [];
 
 beforeAll(async () => {
   mkdirSync(uiDir);
@@ -67,6 +68,10 @@ beforeAll(async () => {
     },
     onAutoAction: () => {
       throw new Error('gh broke');
+    },
+    onSetFeature: async (feature) => {
+      featuresAsked.push(feature);
+      return (feature as { id?: unknown }).id === 'haiku' ? { ok: true } : { ok: false, error: 'not an optional feature of Forchetta' };
     },
   });
   registry = new Registry({ onChange: (agent) => hub.agentChanged(agent), onRemove: (ids) => hub.agentsRemoved(ids) });
@@ -198,6 +203,24 @@ describe('the menu of a selection', () => {
     await sleep(30);
     expect(messages.filter((message) => message.type === 'promptsSaved').map((message) => (message as { ok: boolean }).ok)).toEqual([false, true]);
     expect(messages.at(-1)).toMatchObject({ type: 'prompts', prompts: [{ name: 'Fix' }] });
+    socket.close();
+  });
+});
+
+describe('the buttons of the optional features in Settings', () => {
+  it('go to the daemon as they are; the window that asked hears how it went, and every window gets the system again', async () => {
+    const { socket, messages } = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    const again = vi.spyOn(hub, 'systemChanged');
+    socket.send(JSON.stringify({ type: 'setFeature', feature: { id: 'haiku', on: true } }));
+    socket.send(JSON.stringify({ type: 'setFeature', feature: { id: 'telemetry', on: true } }));
+    await sleep(40);
+    expect(featuresAsked).toEqual([{ id: 'haiku', on: true }, { id: 'telemetry', on: true }]);
+    expect(messages.filter((message) => message.type === 'featureSet')).toEqual([
+      { type: 'featureSet', now: expect.any(Number), ok: true },
+      { type: 'featureSet', now: expect.any(Number), ok: false, error: 'not an optional feature of Forchetta' },
+    ]);
+    expect(again).toHaveBeenCalledTimes(2);
+    again.mockRestore();
     socket.close();
   });
 });

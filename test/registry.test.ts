@@ -36,6 +36,23 @@ function started(): string {
   return AGENT;
 }
 
+describe('the summaries by Haiku', () => {
+  it('turned off, leave no box with a line of Haiku, and the next event gives it its own', () => {
+    const id = started();
+    registry.hook(ev('UserPromptSubmit', { prompt: 'Add the tests' }));
+    expect(registry.agents.get(id)?.summary).toMatchObject({ source: 'eventi' });
+    // A line of the events stays.
+    registry.dropModelSummaries();
+    expect(registry.agents.get(id)?.summary).toMatchObject({ source: 'eventi' });
+    registry.setModelSummary(id, 'Writes the tests of the daemon');
+    expect(registry.agents.get(id)?.summary).toMatchObject({ source: 'haiku', text: 'Writes the tests of the daemon' });
+    registry.dropModelSummaries();
+    expect(registry.agents.get(id)?.summary).toBeUndefined();
+    registry.hook(ev('UserPromptSubmit', { prompt: 'Now the docs' }));
+    expect(registry.agents.get(id)?.summary).toMatchObject({ source: 'eventi', text: expect.stringContaining('Now the docs') });
+  });
+});
+
 describe('a session of forchetta run', () => {
   it('shows up before Claude starts, then links pid, pane and session', async () => {
     fresh();

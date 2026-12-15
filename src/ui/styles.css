@@ -4932,6 +4932,30 @@ header.top .view-switch button:not(.on):hover {
   color: var(--claude);
 }
 
+/* The button of an optional feature, after its line; the field of the key of Haiku, below it. */
+.feature-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: 8px;
+}
+
+.feature-key {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.feature-key .feature-actions {
+  margin-left: 0;
+}
+
+.feature-key input[type='password'] {
+  width: 260px;
+  font-family: var(--mono);
+}
+
 .getting-ready {
   max-width: 560px;
   margin: 0 auto 24px;

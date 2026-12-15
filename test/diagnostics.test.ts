@@ -67,10 +67,12 @@ describe('Claude Code against the version tested', () => {
 });
 
 describe('the settings of the app', () => {
-  const good = { guard: { files: true, git: false, notes: true, servers: true }, stallMin: 10, endedRetentionMin: 10, autoRestart: true, checkUpdates: true, replace: 'lru', hotkey: 'Ctrl+Alt+F', port: 47821, haiku: false };
+  const good = { guard: { files: true, git: false, notes: true, servers: true }, stallMin: 10, endedRetentionMin: 10, autoRestart: true, checkUpdates: true, replace: 'lru', hotkey: 'Ctrl+Alt+F', port: 47821 };
   it('are checked, and say what takes effect only after a restart', () => {
     const checked = cleanSettings(good);
     expect(checked).toEqual({ settings: { ...good, hotkey: 'ctrl+alt+f' } });
+    // The Haiku summaries have their own button now: a page of an older Forchetta that still sends them changes nothing.
+    expect(cleanSettings({ ...good, haiku: true })).toEqual(checked);
     // A page of an older Forchetta does not know it: off.
     expect(cleanSettings({ ...good, autoRestart: undefined })).toMatchObject({ settings: { autoRestart: false } });
     expect(cleanSettings({ ...good, hotkey: '' })).toMatchObject({ settings: { hotkey: '' } });

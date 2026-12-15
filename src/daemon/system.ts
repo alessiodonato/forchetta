@@ -7,6 +7,7 @@ import { installHint, PLATFORM, type Platform } from '../shared/platform.ts';
 import { isOurStatusLine, withForchettaHooks } from '../shared/settings.ts';
 import { type EditableSettings, newerThanTested, type OptionalFeature, PROTOCOL, type SetupCheck, type SystemInfo, TESTED_CLAUDE } from '../shared/system.ts';
 import { VERSION } from '../shared/version.ts';
+import type { KeySource } from './anthropic-key.ts';
 import { launchAgentFile } from './launch-agent.ts';
 import { opensAtLogin } from './open-at-login.ts';
 import { opensAtSignIn } from './sign-in.ts';
@@ -24,6 +25,8 @@ export interface SystemInputs {
   arricurdai?: readonly string[];
   notesSupported: boolean;
   haikuOn: boolean;
+  /** The Haiku summaries beyond on or off: turned on in the configuration, where the key comes from, a key saved from Settings, a key the API refused. */
+  haiku?: { wanted: boolean; key?: KeySource; saved: boolean; refused?: boolean };
   /** The socket of the hooks listens. */
   socket: boolean;
   /** A hook reached this daemon since it started. */
@@ -123,6 +126,29 @@ export function setupChecks(inputs: SystemInputs, platform: Platform | undefined
   ];
 }
 
+/** Haiku: its button turns it on (asking for a key where there is none, or the API refused it) or off. */
+function haikuFeature(inputs: SystemInputs): OptionalFeature {
+  const { wanted, key, saved, refused } = { wanted: false, saved: false, ...inputs.haiku };
+  const on = inputs.haikuOn;
+  const why = on
+    ? 'a short summary of what each session does, written by a Haiku model: it calls the Anthropic API'
+    : refused
+      ? 'off: the Anthropic API refused the key'
+      : wanted && !key
+        ? 'off: there is no key for the Anthropic API'
+        : 'off: the line of each box comes from its events';
+  return {
+    id: 'haiku',
+    on,
+    label: 'One-line summaries by Haiku',
+    why,
+    ...(on ? {} : { how: 'turn it on in Settings, with an Anthropic API key' }),
+    action: on ? 'off' : 'on',
+    ...(!on && (!key || refused) ? { needsKey: true } : {}),
+    ...(saved ? { keySaved: true } : {}),
+  };
+}
+
 export function optionalFeatures(inputs: SystemInputs, platform: Platform | undefined = PLATFORM): OptionalFeature[] {
   const link = 'https://github.com/alessiodonato/arricurdai';
   const features: OptionalFeature[] = [
@@ -143,13 +169,7 @@ export function optionalFeatures(inputs: SystemInputs, platform: Platform | unde
       why: inputs.notesSupported ? 'the new conversation gets a note on the old one' : 'needs arricurdAI 0.5.0 or later',
       ...(inputs.notesSupported ? {} : { how: 'update arricurdAI, then restart the daemon', link }),
     },
-    {
-      id: 'haiku',
-      on: inputs.haikuOn,
-      label: 'One-line summaries by Haiku',
-      why: inputs.haikuOn ? 'a short summary of what each session does, written by a Haiku model' : 'off: the line of each box comes from its events',
-      ...(inputs.haikuOn ? {} : { how: 'turn it on in Settings and set FORCHETTA_ANTHROPIC_API_KEY for the daemon; it calls the Anthropic API' }),
-    },
+    haikuFeature(inputs),
     {
       id: 'keepalive',
       on: existsSync(launchAgentFile()),
@@ -171,7 +191,6 @@ export const editableSettings = (config: Config, platform: Platform | undefined 
   replace: config.panes.replace,
   hotkey: config.hotkey,
   port: config.port,
-  haiku: config.summaries.haiku,
   // Not in the file: the LaunchAgent, or the shortcut in the Startup folder, is there or not.
   ...(platform === 'macos' ? { openAtLogin: opensAtLogin() } : platform === 'windows' ? { openAtLogin: opensAtSignIn() } : {}),
 });

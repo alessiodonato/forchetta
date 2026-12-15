@@ -29,9 +29,28 @@ export interface OptionalFeature {
   label: string;
   /** What it gives, or why it is off. */
   why: string;
-  /** How to turn it on, when it is off. */
+  /** How to turn it on, when it is off: for `forchetta doctor`, and in Settings when there is no button. */
   how?: string;
   link?: string;
+  /**
+   * What its button in Settings does: turns it on, or off. None where Forchetta cannot do it from there (arricurdAI is
+   * not installed, say), and with a daemon from before the buttons.
+   */
+  action?: 'on' | 'off';
+  /** Haiku: turning it on takes a key, as there is none or the Anthropic API refused the one there is. */
+  needsKey?: boolean;
+  /** Haiku: a key saved from Settings, which Settings can forget. */
+  keySaved?: boolean;
+}
+
+/** A button of an optional feature in Settings, as the page sends it (daemon/features.ts). */
+export interface FeatureRequest {
+  id: OptionalFeature['id'];
+  on: boolean;
+  /** Haiku: the Anthropic API key typed in Settings, saved in the private folder. */
+  key?: string;
+  /** Haiku: with on false, the key saved from Settings is deleted too. */
+  forgetKey?: boolean;
 }
 
 export interface ClaudeVersionInfo {
@@ -57,7 +76,6 @@ export interface EditableSettings {
   /** The shortcut that shows or hides the app from anywhere: "ctrl+alt+f", or "" for none. */
   hotkey: string;
   port: number;
-  haiku: boolean;
   /** Forchetta opens at each login (a LaunchAgent on a Mac, a shortcut in the Startup folder on Windows); only where it can, and it is not in var/config.json. */
   openAtLogin?: boolean;
 }
@@ -127,16 +145,14 @@ export function cleanSettings(input: unknown): { settings: EditableSettings } | 
       replace: raw.replace === 'chiedi' ? 'chiedi' : 'lru',
       hotkey,
       port,
-      haiku: raw.haiku === true,
       ...(typeof raw.openAtLogin === 'boolean' ? { openAtLogin: raw.openAtLogin } : {}),
     },
   };
 }
 
-/** The settings that take effect only after the daemon starts again. */
+/** The settings that take effect only after the daemon starts again. The optional features have their own buttons, at once. */
 export function needsRestart(before: EditableSettings, after: EditableSettings): string[] {
   const changed: string[] = [];
   if (before.port !== after.port) changed.push('the port');
-  if (before.haiku !== after.haiku) changed.push('the Haiku summaries');
   return changed;
 }

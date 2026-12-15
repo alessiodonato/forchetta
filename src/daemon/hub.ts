@@ -44,6 +44,8 @@ export type ServerMessage =
   | { type: 'system'; now: number; system: SystemInfo }
   /** How saving the settings went, for the window that asked; what takes effect only after a restart. */
   | { type: 'settingsSaved'; now: number; ok: boolean; error?: string; restart?: string[] }
+  /** How the button of an optional feature went, for the window that asked; the system that follows shows the feature. */
+  | { type: 'featureSet'; now: number; ok: boolean; error?: string }
   /** What you selected with the mouse in a pane, for the window where you did it. */
   | { type: 'selection'; now: number; agentId: string; text: string }
   /** How a question or a text from the menu of a selection went: queued, put in the prompt, or why not. */
@@ -139,6 +141,8 @@ export type ClientMessage =
   | { type: 'insert'; agentId: string; text: string }
   | { type: 'savePrompts'; prompts: unknown }
   | { type: 'saveSettings'; settings: unknown }
+  /** A button of an optional feature in Settings (shared/system.ts, FeatureRequest), checked by the daemon. */
+  | { type: 'setFeature'; feature: unknown }
   | { type: 'system' }
   | { type: 'cancel'; agentId: string; commandId: string }
   | { type: 'permission'; agentId: string; ticket: string; behavior: 'allow' | 'deny'; always?: number }
@@ -229,6 +233,8 @@ export interface HubOptions {
   system?: () => SystemInfo;
   /** The settings of the panel Settings, checked and saved in var/config.json. */
   onSaveSettings?: (settings: unknown) => { ok: true; restart: string[] } | { ok: false; error: string };
+  /** A button of an optional feature in Settings (daemon/features.ts). */
+  onSetFeature?: (feature: unknown) => Promise<{ ok: true } | { ok: false; error: string }>;
   /** A command from a box, or the cancel of one still waiting. */
   onCommand?: (message: Extract<ClientMessage, { type: 'command' | 'cancel' }>) => void;
   /** A search in the earlier sessions of a project. */
@@ -612,6 +618,18 @@ export class Hub {
           const result = this.options.onSaveSettings(message.settings);
           this.send(ws, { type: 'settingsSaved', now: Date.now(), ...result });
           if (result.ok) this.systemChanged();
+        } else if (message.type === 'setFeature' && this.options.onSetFeature) {
+          // Every window sees the feature as it is now, also when it did not go (a key saved, a start that failed).
+          void this.options.onSetFeature(message.feature).then(
+            (result) => {
+              this.send(ws, { type: 'featureSet', now: Date.now(), ...result });
+              this.systemChanged();
+            },
+            (error: unknown) => {
+              this.send(ws, { type: 'featureSet', now: Date.now(), ok: false, error: error instanceof Error ? error.message : String(error) });
+              this.systemChanged();
+            },
+          );
         } else if (message.type === 'savePrompts' && this.options.onSavePrompts) {
           const result = this.options.onSavePrompts(message.prompts);
           this.send(ws, { type: 'promptsSaved', now: Date.now(), ...result });

@@ -11,8 +11,8 @@ const agent = (init: Partial<Agent>): Agent => ({
   ...init,
 });
 
-function summarizer(complete: Complete, summaries: string[], logs: string[] = []): Summarizer {
-  return new Summarizer({ complete, minIntervalMs: 60, settleMs: 5, onSummary: (_id, text) => summaries.push(text), log: (line) => logs.push(line) });
+function summarizer(complete: Complete, summaries: string[], logs: string[] = [], onRefused?: () => void): Summarizer {
+  return new Summarizer({ complete, minIntervalMs: 60, settleMs: 5, onSummary: (_id, text) => summaries.push(text), ...(onRefused ? { onRefused } : {}), log: (line) => logs.push(line) });
 }
 
 describe('Haiku summary (optional)', () => {
@@ -51,16 +51,24 @@ describe('Haiku summary (optional)', () => {
     expect(summaries).toEqual([]);
 
     let calls = 0;
-    const badKey = summarizer(async () => {
-      calls++;
-      throw Object.assign(new Error('invalid x-api-key'), { status: 401 });
-    }, summaries, logs);
+    let refused = 0;
+    const badKey = summarizer(
+      async () => {
+        calls++;
+        throw Object.assign(new Error('invalid x-api-key'), { status: 401 });
+      },
+      summaries,
+      logs,
+      () => refused++,
+    );
     badKey.changed(agent({ id: 'b', state: 'working' }));
     await sleep(20);
     badKey.changed(agent({ id: 'b', state: 'idle' }));
     await sleep(100);
     expect(calls).toBe(1);
     expect(logs[0]).toContain('is not valid');
+    // Settings is told, and asks for another key.
+    expect(refused).toBe(1);
   });
 
   it('says nothing for a session with nothing to summarize', async () => {

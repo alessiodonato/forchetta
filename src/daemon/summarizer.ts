@@ -1,10 +1,11 @@
 import { type Agent, STATE_LABEL } from '../shared/agent.ts';
 import { clip } from './labels.ts';
 
-// The optional one-line summary written by a Haiku model (off by default: "summaries.haiku" in var/config.json).
-// It runs only when the state of a session changes, at most once every 30 s per session, with the key in
-// FORCHETTA_ANTHROPIC_API_KEY. It sends the last request, the recent actions and the last reply of the session
-// to the Claude API: the only service outside this computer that Forchetta may talk to.
+// The optional one-line summary written by a Haiku model (off by default: its button in Settings, "summaries.haiku" in
+// var/config.json). It runs only when the state of a session changes, at most once every 30 s per session, with the key
+// typed in Settings or the one in FORCHETTA_ANTHROPIC_API_KEY (daemon/anthropic-key.ts). It sends the last request, the
+// recent actions and the last reply of the session to the Claude API: the only service outside this computer that
+// Forchetta may talk to.
 
 export const SUMMARY_SYSTEM =
   'Summarize in one line, in English, what a coding agent is doing or has just done. ' +
@@ -27,6 +28,8 @@ export interface SummarizerOptions {
   complete: Complete;
   minIntervalMs: number;
   onSummary: (agentId: string, text: string) => void;
+  /** The Claude API refused the key: the summaries stop, and Settings asks for another one. */
+  onRefused?: () => void;
   log: (message: string, level?: 'info' | 'warn' | 'error') => void;
   now?: () => number;
   /** Wait for the events of a change to settle before asking. */
@@ -74,7 +77,8 @@ export class Summarizer {
       const status = (error as { status?: unknown }).status;
       if (status === 401 || status === 403) {
         this.disabled = true;
-        this.options.log('Haiku summaries turned off: the key in FORCHETTA_ANTHROPIC_API_KEY is not valid', 'warn');
+        this.options.log('Haiku summaries turned off: the Anthropic API key is not valid', 'warn');
+        this.options.onRefused?.();
       } else if (status === 429) {
         this.pausedUntil = this.now + 60_000;
         this.options.log('Haiku summaries: rate limited, a pause of one minute', 'warn');

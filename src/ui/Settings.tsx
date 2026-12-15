@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { EditableSettings, OptionalFeature, SetupCheck, SystemInfo } from '../shared/system.ts';
+import type { EditableSettings, FeatureRequest, OptionalFeature, SetupCheck, SystemInfo } from '../shared/system.ts';
 import { openLink } from './Artifacts.tsx';
 import { askNotifications, notificationState } from './browser-shell.ts';
 import { shell } from './connection.ts';
@@ -11,7 +11,8 @@ import { applyTheme, currentTheme, type Theme } from './theme.ts';
 
 // The settings of Forchetta (⌘,), in place of var/config.json by hand: the guard, the times of the sessions, the
 // shortcut and the port, which the daemon saves; the look of this window, kept here. Above them, what is not in place
-// yet, with the command that fixes it; below, the optional features and why they are off.
+// yet, with the command that fixes it; below, the optional features, why they are off, and the button that turns each
+// on or off at once where Forchetta can (daemon/features.ts).
 
 export const MANUAL = 'https://forchetta.dev/manual.html';
 
@@ -93,19 +94,95 @@ export function SetupChecks({ system, store, all = false }: { system: SystemInfo
   );
 }
 
-function Feature({ feature }: { feature: OptionalFeature }) {
+/** What the button of a feature says: what it does, or that it is doing it. */
+export function featureButtonText(action: 'on' | 'off', busy: boolean): string {
+  if (busy) return action === 'on' ? 'turning on…' : 'turning off…';
+  return action === 'on' ? 'turn on' : 'turn off';
+}
+
+/** An optional feature: on or off, why, and its button where Forchetta can turn it on or off from here. */
+function Feature({ feature, store, varDir }: { feature: OptionalFeature; store: Store; varDir: string }) {
+  const [asking, setAsking] = useState(false);
+  const [key, setKey] = useState('');
+  const asked = store.state.featureSet?.id === feature.id ? store.state.featureSet : undefined;
+  const busy = asked?.busy === true;
+  const said = asked && !asked.busy ? asked : undefined;
+  // The key went and the feature turned on: the field closes, and what was typed goes with it.
+  useEffect(() => {
+    if (said?.ok && said.on) {
+      setAsking(false);
+      setKey('');
+    }
+  }, [said]);
+  const turn = (on: boolean, extra: Partial<FeatureRequest> = {}): void => store.setFeature({ id: feature.id, on, ...extra });
   return (
     <li class={feature.on ? 'on' : 'off'}>
       <span class={`feature-state ${feature.on ? 'on' : 'off'}`}>{feature.on ? 'on' : 'off'}</span>
       <span>
         <strong>{feature.label}</strong> <span class="setup-detail">— {feature.why}</span>
-        {!feature.on && feature.how ? (
+        {!feature.on && feature.how && !feature.action ? (
           <span class="setup-fix">{feature.how.startsWith('forchetta ') ? <CopyCommand command={feature.how} /> : feature.how}</span>
         ) : null}
         {feature.link ? (
           <ExternalLink class="feature-link" href={feature.link}>
             more
           </ExternalLink>
+        ) : null}
+        {feature.action && !asking && (
+          <span class="feature-actions">
+            <button
+              type="button"
+              class="chip"
+              disabled={busy}
+              aria-label={`${featureButtonText(feature.action, false)}: ${feature.label}`}
+              onClick={() => (feature.action === 'on' && feature.needsKey ? setAsking(true) : turn(feature.action === 'on'))}
+            >
+              {featureButtonText(feature.action, busy)}
+            </button>
+            {feature.keySaved && (
+              <button type="button" class="quiet" disabled={busy} onClick={() => turn(false, { forgetKey: true })}>
+                forget the key
+              </button>
+            )}
+          </span>
+        )}
+        {asking && (
+          <form
+            class="feature-key"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (key.trim()) turn(true, { key: key.trim() });
+            }}
+          >
+            <label class="setting-row">
+              <span>Anthropic API key</span>
+              <input type="password" autocomplete="off" spellcheck={false} placeholder="sk-ant-…" value={key} onInput={(event) => setKey((event.target as HTMLInputElement).value)} />
+            </label>
+            <span class="setup-detail">
+              It stays in {varDir}, readable only by you, and never comes back to this page. Each summary sends the last request, the recent actions and the last reply of a session to
+              the Anthropic API, and costs what the API costs.
+            </span>
+            <span class="feature-actions">
+              <button type="submit" class="primary" disabled={busy || !key.trim()}>
+                {busy ? 'turning on…' : 'Turn on'}
+              </button>
+              <button
+                type="button"
+                class="quiet"
+                onClick={() => {
+                  setAsking(false);
+                  setKey('');
+                }}
+              >
+                Cancel
+              </button>
+            </span>
+          </form>
+        )}
+        {said?.error ? (
+          <span class="setup-fix">
+            <span class="error-text">{said.error}</span>
+          </span>
         ) : null}
       </span>
     </li>
@@ -237,12 +314,6 @@ export function SettingsPanel({ store, onClose }: { store: Store; onClose: () =>
                 <input id="setting-port" type="number" min={1024} max={65535} value={draft.port} onInput={(event) => set({ port: Number((event.target as HTMLInputElement).value) })} />
                 <span class="setup-detail">after a restart</span>
               </label>
-              <label class="setting-check">
-                <input type="checkbox" checked={draft.haiku} onChange={(event) => set({ haiku: (event.target as HTMLInputElement).checked })} />
-                <span>
-                  One-line summaries by Haiku <span class="setup-detail">— calls the Anthropic API with FORCHETTA_ANTHROPIC_API_KEY; after a restart</span>
-                </span>
-              </label>
               <div class="broadcast-row">
                 <button type="submit" class="primary" disabled={!changed || saving?.busy}>
                   {saving?.busy ? 'Saving…' : 'Save'}
@@ -315,7 +386,7 @@ export function SettingsPanel({ store, onClose }: { store: Store; onClose: () =>
           <h2>Optional features</h2>
           <ul class="features">
             {system.features.map((feature) => (
-              <Feature key={feature.id} feature={feature} />
+              <Feature key={feature.id} feature={feature} store={store} varDir={system.varDir} />
             ))}
           </ul>
           <h2>About</h2>
