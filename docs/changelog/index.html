@@ -180,6 +180,20 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.13.7">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.7">0.13.7</a></strong><time datetime="2026-12-15">15 Dec 2026</time></p>
+    <div class="what">
+      <h2>The links open in your default browser on Windows, in WSL and on Linux</h2>
+      <p>There the window is a browser with a profile of its own, and a link opened from it stayed in it, where you are signed in nowhere. Now Ctrl-click in a terminal, the artifacts of claude.ai and the other links of the window go to your default browser, as on a Mac: the daemon hands them to the system, without a shell, and only those the window opens (<code>https</code>, <code>http</code> only on this computer).</p>
+      <p>Also: on Windows, putting the hooks in or taking them out tries again for a moment while a session or an antivirus holds <code>~/.claude/settings.json</code>.</p>
+      <p class="more"><a href="../manual.html#windows">Windows and Linux, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/efa46d3f27a1ec6ff3c43ae1624f6bc2d895bf7e"><code>efa46d3</code></a><span>Hooks: the settings are renamed into place again on Windows while a process holds them</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/0942ba8d9ab9965624564b89712f2795eae64597"><code>0942ba8</code></a><span>Links: on Windows, in WSL and on Linux they open in the default browser too</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.6">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.6">0.13.6</a></strong><time datetime="2026-12-15">15 Dec 2026</time></p>
