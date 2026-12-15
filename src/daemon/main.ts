@@ -91,7 +91,7 @@ import { displayName, type GuardHold } from '../shared/agent.ts';
 import { haikuComplete, Summarizer } from './summarizer.ts';
 import { forgetKey, keyOf, savedKey, saveKey } from './anthropic-key.ts';
 import { cleanFeatureRequest, type FeatureHands, type FeatureResult, keepaliveArgs, setFeature } from './features.ts';
-import { launchAgentFile } from './launch-agent.ts';
+import { launchAgentFile, protectedFolder } from './launch-agent.ts';
 import { Limits } from './limits.ts';
 import { Terminals } from './terminals.ts';
 
@@ -1076,7 +1076,7 @@ function main(): void {
           hub?.settingsChanged();
         },
       },
-      ...(PLATFORM === 'macos' ? { keepalive: { on: () => existsSync(launchAgentFile()), handOver: handOverKeepalive } } : {}),
+      ...(PLATFORM === 'macos' ? { keepalive: { on: () => existsSync(launchAgentFile()), blocked: () => protectedFolder(), handOver: handOverKeepalive } } : {}),
       log,
     };
   }

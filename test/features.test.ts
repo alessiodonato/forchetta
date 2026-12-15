@@ -1,8 +1,10 @@
-import { existsSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { cleanKey, forgetKey, keyOf, savedKey, saveKey } from '../src/daemon/anthropic-key.ts';
-import { keepaliveOff, keepaliveOn, type KeepaliveSteps } from '../src/cli/keepalive.ts';
+import { logProblems } from '../src/cli/doctor.ts';
+import { errorInLog, keepaliveOff, keepaliveOn, type KeepaliveSteps } from '../src/cli/keepalive.ts';
+import { parseLaunchctlPrint, protectedFolder } from '../src/daemon/launch-agent.ts';
 import { cleanFeatureRequest, type FeatureHands, type FeatureResult, keepaliveArgs, setFeature } from '../src/daemon/features.ts';
 import { keepaliveFeature, optionalFeatures, type SystemInputs } from '../src/daemon/system.ts';
 import { DEFAULT_CONFIG, loadConfig } from '../src/shared/config.ts';
@@ -300,13 +302,16 @@ describe('the buttons of arricurdAI and of its note', () => {
 });
 
 describe('the daemon kept alive by macOS', () => {
-  /** A daemon that answers or not, and steps that write down what they were asked to do. */
-  function launchd(options: { running?: boolean; install?: { ok: true } | { ok: false; error: string }; was?: boolean; comesUp?: boolean } = {}) {
+  /** A daemon that answers or not, launchd that runs it or not, and steps that write down what they were asked to do. */
+  function launchd(options: { running?: boolean; install?: { ok: true } | { ok: false; error: string }; was?: boolean; comesUp?: 'launchd' | 'another' | 'none'; lastExit?: string; blocked?: string } = {}) {
     const done: string[] = [];
     let running = options.running ?? true;
-    const daemon = { port: 47821, token: 't', pid: 1, startedAt: 0, version: '0.13.5' };
+    let pid = 1;
+    let job: number | undefined;
+    const daemon = () => ({ port: 47821, token: 't', pid, startedAt: 0, version: '0.13.5' });
     const steps: KeepaliveSteps = {
-      running: async () => (running ? daemon : undefined),
+      blocked: () => options.blocked,
+      running: async () => (running ? daemon() : undefined),
       stop: async () => {
         done.push('stop');
         running = false;
@@ -314,37 +319,66 @@ describe('the daemon kept alive by macOS', () => {
       install: () => {
         done.push('install');
         const result = options.install ?? { ok: true };
-        if (result.ok && options.comesUp !== false) running = true;
+        const comesUp = options.comesUp ?? 'launchd';
+        if (result.ok && comesUp === 'launchd') [running, pid, job] = [true, 2, 2];
+        // The app started a daemon of its own in the meantime: it answers, but launchd runs none.
+        if (result.ok && comesUp === 'another') [running, pid] = [true, 3];
         return result;
       },
+      launchd: () => (job !== undefined ? { pid: job } : options.lastExit ? { lastExit: options.lastExit } : undefined),
       remove: () => {
         done.push('remove');
-        if (options.was !== false) running = false;
+        if (options.was !== false && job !== undefined) [running, job] = [false, undefined];
         return { ok: true, was: options.was ?? true };
       },
       start: async () => {
         done.push('start');
         running = true;
-        return daemon;
+        return daemon();
       },
       sleep: async () => {},
     };
     return { steps, done };
   }
 
-  it('turned on: the daemon of now stops first, and the one of macOS takes its place', async () => {
+  it('turned on: the daemon of now stops first, and it counts once the daemon that answers is the one of launchd', async () => {
     const at = launchd();
-    expect(await keepaliveOn(at.steps)).toEqual({ ok: true, started: { port: 47821, token: 't', pid: 1, startedAt: 0, version: '0.13.5' } });
+    expect(await keepaliveOn(at.steps)).toEqual({ ok: true, started: { port: 47821, token: 't', pid: 2, startedAt: 0, version: '0.13.5' } });
     expect(at.done).toEqual(['stop', 'install']);
     const none = launchd({ running: false });
     expect(await keepaliveOn(none.steps)).toMatchObject({ ok: true });
     expect(none.done).toEqual(['install']);
   });
 
-  it('turned on, when macOS does not take it: the LaunchAgent goes, and the daemon starts as before', async () => {
+  it('turned on, when macOS does not take the LaunchAgent: it goes, and the daemon starts as before', async () => {
     const at = launchd({ install: { ok: false, error: 'launchctl bootstrap: 5: Input/output error' } });
     expect(await keepaliveOn(at.steps)).toEqual({ ok: false, error: 'launchctl bootstrap: 5: Input/output error' });
     expect(at.done).toEqual(['stop', 'install', 'remove', 'start']);
+  });
+
+  it('turned on, when macOS takes it but does not start the daemon: no "OK", and no launchd left trying again', async () => {
+    // What happened on a Mac with Forchetta in ~/Desktop: launchd tried every 10 s, exit 78, while the app started its own.
+    const refused = launchd({ comesUp: 'none', lastExit: '78: EX_CONFIG' });
+    expect(await keepaliveOn(refused.steps)).toEqual({ ok: false, error: 'macOS did not start the daemon (last exit 78: EX_CONFIG)' });
+    expect(refused.done).toEqual(['stop', 'install', 'remove', 'start']);
+    const another = launchd({ comesUp: 'another' });
+    expect(await keepaliveOn(another.steps)).toEqual({ ok: false, error: 'macOS did not start the daemon' });
+    expect(another.done).toEqual(['stop', 'install', 'remove', 'start']);
+  });
+
+  it('says what did not go in the log of the daemon, where forchetta doctor shows it', () => {
+    const file = join(temp.dir, 'daemon.log');
+    writeFileSync(file, '');
+    errorInLog('forchetta daemon keepalive on: macOS did not start the daemon (last exit 78: EX_CONFIG)', file);
+    expect(logProblems(readFileSync(file, 'utf8'))).toEqual([expect.stringContaining('ERROR forchetta daemon keepalive on: macOS did not start the daemon (last exit 78: EX_CONFIG)')]);
+    // Where there is no log, nothing breaks.
+    expect(() => errorInLog('x', join(temp.dir, 'no', 'such', 'daemon.log'))).not.toThrow();
+  });
+
+  it('turned on from a folder macOS protects: nothing stops, and it says which folder', async () => {
+    const at = launchd({ blocked: '~/Desktop' });
+    expect(await keepaliveOn(at.steps)).toEqual({ ok: false, error: 'macOS does not let launchd start Forchetta from ~/Desktop, where it is', blocked: '~/Desktop' });
+    expect(at.done).toEqual([]);
   });
 
   it('turned off: macOS lets it go, and the daemon starts as before; nothing starts when it was off', async () => {
@@ -356,13 +390,36 @@ describe('the daemon kept alive by macOS', () => {
     expect(was.done).toEqual(['remove']);
   });
 
-  it('its button hands over to the CLI, and does nothing when it is already as asked', async () => {
+  it('knows the folders macOS protects, and nothing else', () => {
+    const home = '/Users/you';
+    expect(protectedFolder(['/Users/you/Desktop/Forchetta/dist/daemon.js'], home)).toBe('~/Desktop');
+    expect(protectedFolder(['/Users/you/Documents/code/forchetta/var'], home)).toBe('~/Documents');
+    expect(protectedFolder(['/Users/you/Downloads'], home)).toBe('~/Downloads');
+    expect(protectedFolder(['/Users/you/Library/Mobile Documents/com~apple~CloudDocs/forchetta/dist/daemon.js'], home)).toBe('~/Library/Mobile Documents');
+    expect(protectedFolder(['/Volumes/Work/forchetta/dist/daemon.js'], home)).toBe('/Volumes/Work');
+    // The data folder counts too.
+    expect(protectedFolder(['/opt/homebrew/Cellar/forchetta/0.13.6/libexec/dist/daemon.js', '/Users/you/Desktop/data'], home)).toBe('~/Desktop');
+    expect(protectedFolder(['/opt/homebrew/Cellar/forchetta/0.13.6/libexec/dist/daemon.js', '/Users/you/Library/Application Support/Forchetta'], home)).toBeUndefined();
+    expect(protectedFolder(['/Users/you/DesktopApps/forchetta/dist/daemon.js', '/Users/you/code/forchetta/var'], home)).toBeUndefined();
+  });
+
+  it('reads from launchctl print the pid that launchd runs and how its last run ended', () => {
+    const failing = 'gui/501/dev.forchetta.daemon = {\n\tactive count = 0\n\tpath = /Users/you/Library/LaunchAgents/dev.forchetta.daemon.plist\n\tstate = spawn scheduled\n\n\tprogram = /usr/local/bin/node\n\tworking directory = /Users/you/Desktop/Forchetta/var\n\truns = 9\n\tlast exit code = 78: EX_CONFIG\n}\n';
+    expect(parseLaunchctlPrint(failing)).toEqual({ lastExit: '78: EX_CONFIG' });
+    const running = 'gui/501/dev.forchetta.daemon = {\n\tstate = running\n\tprogram = /opt/homebrew/bin/node\n\tpid = 4242\n\tlast exit code = (never exited)\n}\n';
+    expect(parseLaunchctlPrint(running)).toEqual({ pid: 4242, lastExit: '(never exited)' });
+    expect(parseLaunchctlPrint('')).toEqual({});
+  });
+
+  it('its button hands over to the CLI, does nothing when it is already as asked, and stops nothing in a folder macOS protects', async () => {
     const handed: boolean[] = [];
     let kept = false;
+    let blocked: string | undefined;
     const given: FeatureHands = {
       ...hands().given,
       keepalive: {
         on: () => kept,
+        blocked: () => blocked,
         handOver: (on) => {
           handed.push(on);
           return { ok: true, restarting: true };
@@ -373,6 +430,9 @@ describe('the daemon kept alive by macOS', () => {
     kept = true;
     expect(await setFeature({ id: 'keepalive', on: true }, given)).toEqual({ ok: true });
     expect(await setFeature({ id: 'keepalive', on: false }, given)).toEqual({ ok: true, restarting: true });
+    kept = false;
+    blocked = '~/Desktop';
+    expect(await setFeature({ id: 'keepalive', on: true }, given)).toEqual({ ok: false, error: expect.stringContaining('from ~/Desktop') });
     expect(handed).toEqual([true, false]);
     // Off a Mac there is none.
     expect(await setFeature({ id: 'keepalive', on: true }, hands().given)).toEqual({ ok: false, error: expect.stringContaining('cannot') });
@@ -380,10 +440,15 @@ describe('the daemon kept alive by macOS', () => {
     expect(keepaliveArgs('/opt/forchetta/dist/cli.js', false)).toEqual(['/opt/forchetta/dist/cli.js', 'daemon', 'keepalive', 'off']);
   });
 
-  it('in Settings: a button that turns it on or off, and the command for forchetta doctor', () => {
+  it('in Settings: a button that turns it on or off, none where macOS would not start it, and the command for forchetta doctor', () => {
     expect(keepaliveFeature(false)).toMatchObject({ id: 'keepalive', on: false, action: 'on', how: 'forchetta daemon keepalive on' });
     expect(keepaliveFeature(true)).toMatchObject({ id: 'keepalive', on: true, action: 'off' });
     expect(keepaliveFeature(true)).not.toHaveProperty('how');
+    const blocked = keepaliveFeature(false, '~/Desktop');
+    expect(blocked).toMatchObject({ on: false, why: expect.stringContaining('from ~/Desktop'), how: expect.stringContaining('Homebrew') });
+    expect(blocked).not.toHaveProperty('action');
+    // Already on there (turned on before this check): it can still be turned off.
+    expect(keepaliveFeature(true, '~/Desktop')).toMatchObject({ on: true, action: 'off' });
   });
 
   it('in the page: a button that restarts the daemon says so, and the hello of the next daemon is noted', () => {

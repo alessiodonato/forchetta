@@ -57,6 +57,8 @@ export interface FeatureHands {
   /** Only on a Mac: the LaunchAgent of the daemon (daemon/launch-agent.ts). */
   keepalive?: {
     on: () => boolean;
+    /** The folder macOS protects where this Forchetta is: launchd cannot start it from there. */
+    blocked: () => string | undefined;
     /** Runs `forchetta daemon keepalive on|off`, which stops this daemon and starts the next one. */
     handOver: (on: boolean) => FeatureResult;
   };
@@ -69,6 +71,9 @@ export async function setFeature(request: FeatureRequest, hands: FeatureHands): 
   if (request.id === 'keepalive' && hands.keepalive) {
     // Already as asked (a second window, a second click): nothing restarts.
     if (hands.keepalive.on() === request.on) return { ok: true };
+    // Where macOS would not start it, the daemon is not even stopped.
+    const blocked = request.on ? hands.keepalive.blocked() : undefined;
+    if (blocked) return { ok: false, error: `macOS does not let launchd start Forchetta from ${blocked}, where it is: install it with Homebrew, or move its folder` };
     return hands.keepalive.handOver(request.on);
   }
   return { ok: false, error: 'Forchetta cannot turn this on or off from Settings' };

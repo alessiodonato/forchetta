@@ -12,6 +12,30 @@ export const LAUNCH_AGENT_LABEL = 'dev.forchetta.daemon';
 
 export const launchAgentFile = (home = homedir()): string => join(home, 'Library', 'LaunchAgents', `${LAUNCH_AGENT_LABEL}.plist`);
 
+/**
+ * The folder macOS protects (its privacy settings) where this Forchetta or its data are: ~/Desktop, ~/Documents,
+ * ~/Downloads, iCloud Drive or a disk under /Volumes. launchd cannot start the daemon from there
+ * (`posix_spawn … Operation not permitted`, exit 78) while the app and a terminal can. undefined when none.
+ */
+export function protectedFolder(places: readonly string[] = [paths.daemonJs, paths.varDir], home = homedir()): string | undefined {
+  const guarded = ['Desktop', 'Documents', 'Downloads', 'Library/Mobile Documents'];
+  for (const place of places) {
+    for (const name of guarded) {
+      const folder = join(home, name);
+      if (place === folder || place.startsWith(`${folder}/`)) return `~/${name}`;
+    }
+    if (place.startsWith('/Volumes/')) return place.split('/').slice(0, 3).join('/');
+  }
+  return undefined;
+}
+
+/** What `launchctl print` says of the LaunchAgent: the pid of the daemon it runs, and how its last run ended. */
+export function parseLaunchctlPrint(text: string): { pid?: number; lastExit?: string } {
+  const pid = /^\s*pid = (\d+)\s*$/m.exec(text)?.[1];
+  const lastExit = /^\s*last exit code = (.+?)\s*$/m.exec(text)?.[1];
+  return { ...(pid ? { pid: Number(pid) } : {}), ...(lastExit ? { lastExit } : {}) };
+}
+
 const xml = (text: string): string => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 /** The property list of the LaunchAgent: node and the daemon by their full paths, the PATH of who turned it on. */
@@ -89,6 +113,13 @@ export function removeLaunchAgent(): { ok: true; was: boolean } | { ok: false; e
     return { ok: false, error: `${file} not removed: ${String(error)}` };
   }
   return { ok: true, was: true };
+}
+
+/** The LaunchAgent as launchd has it: undefined when it is not loaded. */
+export function launchAgentState(): { pid?: number; lastExit?: string } | undefined {
+  if (process.platform !== 'darwin') return undefined;
+  const printed = launchctl(['print', `${domain()}/${LAUNCH_AGENT_LABEL}`]);
+  return printed.ok ? parseLaunchctlPrint(printed.output) : undefined;
 }
 
 /** Asks macOS to start the daemon of the LaunchAgent, when there is one; false when it cannot. */
