@@ -180,6 +180,23 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.13.8">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.8">0.13.8</a></strong><time datetime="2026-12-15">15 Dec 2026</time></p>
+    <div class="what">
+      <h2>The best practices of a folder, and the context at the right time</h2>
+      <p>In the ⋯ of a pane, <strong>best practices…</strong> checks how Claude Code is set up in that folder against its official documentation: <code>CLAUDE.md</code> files too long or missing, rules that load in every session, permissions and modes that have no effect, local files that git would commit, secrets in <code>.mcp.json</code>, long skill descriptions, subagents with every tool. Forchetta writes nothing in the project: <strong>Fix with Claude…</strong> opens a session in plan mode there, with the findings as its first prompt. Each week a check reads the changelog of Claude Code for what changed for the rules.</p>
+      <p>The bar of the context in a box turns amber past 40% of the window and red past 60% (from 300,000 and 400,000 tokens on a window of 1M), and Settings changes the two shares. <strong>compact on…</strong>, in the ⋯ of a pane, writes the <code>/compact</code> with what its summary keeps, for you to read before it goes.</p>
+      <p>Also: on Windows the first permission of a session comes to its box also on a slow or busy PC.</p>
+      <p class="more"><a href="../manual.html#practices">The best practices, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/fc755c6ace69a0b58466d8defb6d11f7c029299b"><code>fc755c6</code></a><span>Windows: PowerShell has time enough to tell whether a session runs in a terminal</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/f6c8882ee8e301dfbb4e09aa8088770d4acf5d12"><code>f6c8882</code></a><span>Context: bands on the bar of a box, and /compact with what it keeps</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/4911822542edf7d2ecff4cd64ec02db744ca558e"><code>4911822</code></a><span>Best practices: each week, the rules against the changelog of Claude Code</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/b13cec12da6d389bafe4d09b32678063329c4253"><code>b13cec1</code></a><span>Best practices: the Claude Code setup of a folder, checked against the official docs</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.7">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.7">0.13.7</a></strong><time datetime="2026-12-15">15 Dec 2026</time></p>
