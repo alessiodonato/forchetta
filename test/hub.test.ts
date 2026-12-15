@@ -24,6 +24,7 @@ const FAILED_UPDATE = { failed: { at: 1_794_000_000_000, from: '2.1.322', status
 const foldersAsked: (string | undefined)[] = [];
 const featuresAsked: unknown[] = [];
 const linksAsked: string[] = [];
+const practicesAsked: string[] = [];
 
 beforeAll(async () => {
   mkdirSync(uiDir);
@@ -55,6 +56,11 @@ beforeAll(async () => {
       return folder === '~/cancel' ? undefined : '/Users/you/projects/shop';
     },
     onListFolders: (folder) => ({ path: folder ?? '/home/you', folders: ['shop'], places: [{ label: 'home', path: '/home/you' }] }),
+    onCheckPractices: async (folder) => {
+      practicesAsked.push(folder);
+      if (folder === '/broken') throw new Error('it broke');
+      return folder === '/nowhere' ? { asked: folder, error: 'not a folder of this computer' } : { asked: folder, at: 1, findings: [], claude: '2.1.347' };
+    },
     onOpenUrl: async (url) => {
       linksAsked.push(url);
       if (url.includes('broken')) throw new Error('spawn broke');
@@ -239,6 +245,26 @@ describe('the buttons of the optional features in Settings', () => {
     expect(messages.filter((message) => message.type === 'settings')).toEqual([{ type: 'settings', now: expect.any(Number), settings: { replace: 'lru', arricurdaiNotes: false } }]);
     expect(messages.filter((message) => message.type === 'today').map((message) => 'today' in message)).toEqual([true, false]);
     socket.close();
+  });
+});
+
+describe('the best practices of a folder', () => {
+  it('are checked by the daemon and answered to the window that asked, with why when they could not be', async () => {
+    const asking = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    const other = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    await sleep(30);
+    for (const folder of ['/Users/you/shop', '/nowhere', '/broken']) asking.socket.send(JSON.stringify({ type: 'checkPractices', folder }));
+    asking.socket.send(JSON.stringify({ type: 'checkPractices', folder: 42 }));
+    await sleep(30);
+    expect(practicesAsked).toEqual(['/Users/you/shop', '/nowhere', '/broken']);
+    expect(asking.messages.filter((message) => message.type === 'practices')).toEqual([
+      { type: 'practices', now: expect.any(Number), asked: '/Users/you/shop', at: 1, findings: [], claude: '2.1.347' },
+      { type: 'practices', now: expect.any(Number), asked: '/nowhere', error: 'not a folder of this computer' },
+      { type: 'practices', now: expect.any(Number), asked: '/broken', error: 'Error: it broke' },
+    ]);
+    expect(other.messages.some((message) => message.type === 'practices')).toBe(false);
+    asking.socket.close();
+    other.socket.close();
   });
 });
 

@@ -139,6 +139,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
           onAttach={canAttach ? choose : undefined}
           onLarge={onToLarge ? () => onToLarge(agent.id) : undefined}
           onMove={!ended && canMove(agent) ? () => store.requestMove(agent.id) : undefined}
+          onPractices={agent.cwd ? () => store.requestPractices(agent.cwd!) : undefined}
         />
         <button class="pane-close" type="button" title="Close the pane: the session goes on" aria-label="Close the pane" onClick={() => onClose(agent.id)}>
           ✕

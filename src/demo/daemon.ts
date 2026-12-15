@@ -37,8 +37,25 @@ import { existsSync, filesUnder, isDir, putFile, readText } from './shims/fs.ts'
 import { type DemoSocket, HubSide, routeSockets } from './socket.ts';
 import { FakeTerminal } from './terminal.ts';
 import { FakeTmux } from './tmux.ts';
+import { checkPractices, type PracticeSnapshot } from '../shared/practices.ts';
 
 const TOKEN = 'demo';
+
+/** What the best practices see in a project of the demo: a long CLAUDE.md without the tests, a rule that matches nothing, a .env. */
+const DEMO_PRACTICES: PracticeSnapshot = {
+  git: true,
+  memory: [
+    { path: 'CLAUDE.md', scope: 'project', lines: 236, text: '# Shop\n\nThe conventions of the shop.' },
+    { path: '~/.claude/CLAUDE.md', scope: 'user', lines: 18, text: '' },
+  ],
+  rules: [],
+  settings: [{ path: '.claude/settings.json', scope: 'project', allow: ['Bash(npm run *)', 'Write(src/**)'], deny: [], ask: [] }],
+  skills: [],
+  agents: [{ path: '.claude/agents/reviewer.md', scope: 'project', name: 'reviewer', tools: false }],
+  envFiles: ['.env'],
+  notIgnored: [],
+  testCommands: ['npm test'],
+};
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A response of node:http, enough for Permissions: the hook of a permission waits on it. */
@@ -262,6 +279,11 @@ export class DemoDaemon {
         this.events.skills
           ? this.events.skills.add(source)
           : { ok: false, error: 'Not in the demo: on your Mac, Forchetta fetches the folder of the skill from GitHub at the commit of now, or uses your folder where it is.' },
+      // The best practices of a project of the demo: the real rules, on what a project of the demo would show.
+      onCheckPractices: async (folder) => {
+        await new Promise((resolve) => setTimeout(resolve, 350));
+        return { asked: folder, at: Date.now(), findings: checkPractices(DEMO_PRACTICES), claude: TESTED_CLAUDE };
+      },
       // No panel of macOS in a browser: the demo "chooses" the folder written, if it is a project, or the first one.
       onChooseFolder: async (folder) => {
         await new Promise((resolve) => setTimeout(resolve, 350));

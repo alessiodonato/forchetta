@@ -32,10 +32,12 @@ export function menuItems(
   onLarge?: () => void,
   folded = true,
   onMove?: () => void,
+  onPractices?: () => void,
 ): Item[] {
   const items: Item[] = [];
   if (onLarge) items.push({ key: 'large', name: 'to the large pane', what: 'it swaps places with the one there', run: onLarge });
   if (onMove && !ended) items.push({ key: 'move', name: 'to another folder…', what: 'a new session there; this one closes once it has started', run: onMove });
+  if (onPractices) items.push({ key: 'practices', name: 'best practices…', what: 'checks the Claude Code setup of its folder', run: onPractices });
   if (!folded) return items;
   if (withShown) {
     const subagents = agent.subagents?.length ?? 0;
@@ -70,6 +72,7 @@ export function PaneMenu({
   onAttach,
   onLarge,
   onMove,
+  onPractices,
 }: {
   agent: Agent;
   store: Store;
@@ -80,6 +83,7 @@ export function PaneMenu({
   onAttach?: () => void;
   onLarge?: () => void;
   onMove?: () => void;
+  onPractices?: () => void;
 }) {
   const [place, setPlace] = useState<ReturnType<typeof menuPlace>>();
   // As it was when it opened: the header folds and unfolds to be measured, and the menu must not change under the pointer.
@@ -118,7 +122,7 @@ export function PaneMenu({
     event.stopPropagation();
   };
 
-  const items = menuItems(agent, store, open ? kept.shown : withShown, ended, onAsk, onAttach, onLarge, open ? kept.folded : folded, onMove);
+  const items = menuItems(agent, store, open ? kept.shown : withShown, ended, onAsk, onAttach, onLarge, open ? kept.folded : folded, onMove, onPractices);
   // An ended session with nothing to show, or a header with room for everything and nowhere to go.
   if (items.length === 0) return null;
   const movable = onMove !== undefined && !ended;

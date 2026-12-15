@@ -5558,6 +5558,65 @@ body.reordering * {
   white-space: pre-wrap;
 }
 
+/* ——— The best practices of a folder (Practices.tsx) ——— */
+
+.practices-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 62vh;
+  overflow: auto;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.practice {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.practice + .practice {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.practice p {
+  margin: 0;
+}
+
+.practice-title {
+  color: var(--text);
+}
+
+.practice-mark {
+  display: inline-block;
+  width: 1.2em;
+  color: var(--text-3);
+}
+
+.practice.warn .practice-mark {
+  color: var(--accent);
+}
+
+.practice-files {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+/* A link in the text, not one of the buttons of the panel. */
+.practice .link-button {
+  padding: 0;
+  border: none;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  color: var(--claude);
+}
+
 /* ——— A plain terminal ——— */
 
 .chip-folder {

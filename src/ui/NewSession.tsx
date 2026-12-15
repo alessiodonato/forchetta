@@ -5,7 +5,7 @@ import { canMove, closesWhen, workUnderWay } from '../shared/moves.ts';
 import { shell } from './connection.ts';
 import { useReturnFocus } from './focus.ts';
 import { CHOOSE_FOLDER, keyText, placeText } from './platform.ts';
-import type { Store } from './store.ts';
+import type { SessionPreset, Store } from './store.ts';
 
 // A new session from the app: a folder and, if you want, a first prompt, a model, a permission mode and a new git
 // worktree, and an agent of .claude/agents to run as. The daemon starts it in the tmux of Forchetta, through your
@@ -91,14 +91,14 @@ export function moveChoice(from: Agent | undefined, keep: boolean | undefined, w
   return { replaces: from.id, ...(work.length > 0 ? { force: true } : {}) };
 }
 
-export function NewSessionPanel({ agents, store, from, onClose }: { agents: readonly Agent[]; store: Store; from?: Agent; onClose: () => void }) {
+export function NewSessionPanel({ agents, store, from, preset, onClose }: { agents: readonly Agent[]; store: Store; from?: Agent; preset?: SessionPreset; onClose: () => void }) {
   // A session that ended, or one Forchetta cannot close, moves no more: the panel is the one of a new session.
   const moving = from && canMove(from) ? from : undefined;
   const recent = useMemo(() => recentFolders(agents, 6, moving?.cwd), [agents, moving?.cwd]);
-  const [folder, setFolder] = useState(recent[0] ?? '');
-  const [prompt, setPrompt] = useState('');
+  const [folder, setFolder] = useState(preset?.folder ?? recent[0] ?? '');
+  const [prompt, setPrompt] = useState(preset?.prompt ?? '');
   const [model, setModel] = useState('');
-  const [mode, setMode] = useState('');
+  const [mode, setMode] = useState(preset?.mode ?? '');
   const [worktree, setWorktree] = useState(false);
   const [worktreeName, setWorktreeName] = useState('');
   const [agentName, setAgentName] = useState('');

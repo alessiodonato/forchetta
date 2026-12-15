@@ -15,7 +15,8 @@ const MAX_FILES = 100;
 const MAX_EDITS_PER_FILE = 30;
 const MAX_EDIT_BYTES = 1536 * 1024;
 
-function git(args: string[], cwd: string): Promise<{ code: number; stdout: string }> {
+/** git that only reads: with what could run a program turned off, no locks, no prompts, a limit of time. */
+export function git(args: string[], cwd: string): Promise<{ code: number; stdout: string }> {
   return new Promise((resolve) => {
     execFile(
       gitProgram('git'),

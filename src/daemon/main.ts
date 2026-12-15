@@ -40,6 +40,7 @@ import { CustomSkills, skillUsers } from './custom-skills.ts';
 import { FolderChooser } from './folder-chooser.ts';
 import { listFolders } from './folder-list.ts';
 import { openInDefaultBrowser, opensLinks } from './links.ts';
+import { practicesOf } from './practices.ts';
 import { listCustomAgents } from './custom-agents.ts';
 import { OpenCodes } from './open-codes.ts';
 import { sameUser } from './peer.ts';
@@ -900,6 +901,8 @@ function main(): void {
     onRole: (message) => (message.type === 'deleteRolePreset' ? roles.delete(message.name) : roles.save(message.preset, message.previous)),
     // The panel of macOS on a Mac; elsewhere the page has its own (ui/FolderPicker.tsx).
     ...(PLATFORM === 'macos' ? { onChooseFolder: (folder?: string) => folderChooser.choose(folder) } : { onListFolders: (folder?: string) => listFolders(folder) }),
+    // The best practices of a folder, as the installed Claude Code has them.
+    onCheckPractices: (folder: string) => practicesOf(folder, { claude: () => claudeVersion }),
     // The links of the page in your default browser; on a Mac the app opens them.
     ...(opensLinks() ? { onOpenUrl: (url: string) => openInDefaultBrowser(url, { log: (line) => log(line, 'warn') }) } : {}),
     customSkills: () => yourSkills.list(),

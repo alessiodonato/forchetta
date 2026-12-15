@@ -18,7 +18,8 @@ import { ClaudeUpdateNotice } from './ClaudeUpdate.tsx';
 import { Counts } from './Counts.tsx';
 import { FilesPanel } from './Files.tsx';
 import { SubagentsPanel } from './Subagents.tsx';
-import { NewSessionPanel } from './NewSession.tsx';
+import { NewSessionPanel, recentFolders } from './NewSession.tsx';
+import { PracticesPanel } from './Practices.tsx';
 import { NewTeamPanel } from './NewTeam.tsx';
 import { type NewKind, NewMenu, newKindOf } from './NewMenu.tsx';
 import { Studio } from './Studio.tsx';
@@ -37,7 +38,7 @@ import { hasGroups, OrgChart } from './Team.tsx';
 import { animateMove, onReducedMotionChange } from './motion.ts';
 import { isBehind, loadAgain } from './reload.ts';
 import { useReorder } from './reorder.ts';
-import type { Store, UiState } from './store.ts';
+import type { SessionPreset, Store, UiState } from './store.ts';
 import { Workspace } from './Workspace.tsx';
 
 export function useStore(store: Store): UiState {
@@ -122,7 +123,7 @@ function autoSummary(automations: readonly AutomationView[]): string {
 /** Something of the automations waits for you: one paused by Forchetta, or an item that waits for your approval. */
 const autoWaitsForYou = (automations: readonly AutomationView[]): boolean => automations.some((auto) => auto.paused?.by === 'forchetta' || auto.items.some((item) => item.status === 'held'));
 
-type PanelName = 'broadcast' | 'new' | 'team' | 'crew' | 'recall' | 'prompts' | 'settings' | 'auto' | 'shell' | 'scheduled';
+type PanelName = 'broadcast' | 'new' | 'team' | 'crew' | 'recall' | 'prompts' | 'settings' | 'auto' | 'shell' | 'scheduled' | 'practices';
 
 export function App({ store }: { store: Store }) {
   const state = useStore(store);
@@ -146,6 +147,9 @@ export function App({ store }: { store: Store }) {
   const [autoNew, setAutoNew] = useState(false);
   /** The panel of a new session opened to move this session to another folder ("to another folder…", in ⋯). */
   const [moveFrom, setMoveFrom] = useState<string | undefined>(undefined);
+  // A new session with its fields written (from the best practices), and the folder of the best practices.
+  const [sessionPreset, setSessionPreset] = useState<SessionPreset | undefined>(undefined);
+  const [practicesFolder, setPracticesFolder] = useState('');
   /** The team the panel of the teams opens on: a run of an automation, from its panel, even once it ended. */
   const [crewFocus, setCrewFocus] = useState<string | undefined>(undefined);
   /** The teams at work: the runs of automations whose sessions ended are left out (their threads stay). */
@@ -173,6 +177,7 @@ export function App({ store }: { store: Store }) {
     store.endCrewSpawn();
     setAutoNew(false);
     setMoveFrom(undefined);
+    setSessionPreset(undefined);
     setCrewFocus(undefined);
     setPanel(panel === which ? undefined : which);
   };
@@ -181,6 +186,7 @@ export function App({ store }: { store: Store }) {
     store.endSpawn();
     store.endCrewSpawn();
     setMoveFrom(undefined);
+    setSessionPreset(undefined);
     if (kind === 'studio') {
       setPanel(undefined);
       setLive(undefined);
@@ -320,6 +326,16 @@ export function App({ store }: { store: Store }) {
       ...((state.shellKinds?.length ?? 0) > 0 ? [{ id: 'shell', group: 'Actions' as const, label: 'A plain terminal in the folder of a session', words: 'shell zsh bash powershell', run: () => setPanel('shell') }] : []),
       ...((state.scheduled?.length ?? 0) > 0 ? [{ id: 'scheduled', group: 'Actions' as const, label: 'Scheduled tasks of the Claude app', words: 'cron routine run now', run: () => setPanel('scheduled') }] : []),
       { id: 'next-waiting', group: 'Actions', label: 'Next session that waits for you', keys: '⌘]', run: nextWaiting },
+      {
+        id: 'practices',
+        group: 'Actions',
+        label: 'Best practices of a folder',
+        words: 'claude.md settings permissions rules skills check',
+        run: () => {
+          setPracticesFolder(recentFolders(agents)[0] ?? '');
+          setPanel('practices');
+        },
+      },
       { id: 'search', group: 'Actions', label: 'Search earlier sessions', words: 'recall arricurdai', run: () => setPanel('recall') },
       { id: 'broadcast', group: 'Actions', label: 'Send to several sessions', words: 'broadcast', run: () => setPanel('broadcast') },
       { id: 'prompts', group: 'Actions', label: 'Quick prompts of the selection menu', run: () => setPanel('prompts') },
@@ -374,6 +390,8 @@ export function App({ store }: { store: Store }) {
     if (requestedAt === undefined || !state.panelRequest) return;
     store.endSpawn();
     setMoveFrom(state.panelRequest.from);
+    setSessionPreset(state.panelRequest.preset);
+    if (state.panelRequest.which === 'practices') setPracticesFolder(state.panelRequest.folder ?? '');
     setPanel(state.panelRequest.which);
   }, [requestedAt]);
   // A team started with every session: the panel closes, their terminals open. With something that did not
@@ -392,6 +410,7 @@ export function App({ store }: { store: Store }) {
     if (!startedId) return;
     setPanel(undefined);
     setMoveFrom(undefined);
+    setSessionPreset(undefined);
     store.endSpawn();
   }, [startedId]);
 
@@ -478,7 +497,7 @@ export function App({ store }: { store: Store }) {
       {state.ready && <RestartNotice agents={agents} store={store} />}
       {state.ready && panel === 'broadcast' && <BroadcastPanel agents={agents} store={store} onClose={() => setPanel(undefined)} />}
       {state.ready && panel === 'new' && (
-        <NewSessionPanel key={moveFrom ?? 'new'} agents={agents} store={store} from={moveFrom === undefined ? undefined : state.agents.get(moveFrom)} onClose={() => toggle('new')} />
+        <NewSessionPanel key={moveFrom ?? (sessionPreset ? `preset-${requestedAt ?? 0}` : 'new')} agents={agents} store={store} from={moveFrom === undefined ? undefined : state.agents.get(moveFrom)} preset={sessionPreset} onClose={() => toggle('new')} />
       )}
       {state.ready && panel === 'team' && (
         <NewTeamPanel
@@ -531,6 +550,7 @@ export function App({ store }: { store: Store }) {
           }}
         />}
       {state.ready && panel === 'scheduled' && <ScheduledPanel agents={agents} store={store} now={now} onClose={() => toggle('scheduled')} />}
+      {state.ready && panel === 'practices' && <PracticesPanel key={`${practicesFolder}-${requestedAt ?? 0}`} store={store} folder={practicesFolder} onClose={() => toggle('practices')} />}
       {state.ready && panel === 'shell' && <ShellPanel agents={agents} store={store} onClose={() => setPanel(undefined)} />}
       {state.ready && state.shellError && panel !== 'shell' && (
         <p class="notice" role="alert">

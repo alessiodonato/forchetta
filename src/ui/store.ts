@@ -22,6 +22,7 @@ import { panesBefore } from './reload.ts';
 import { teamFileName, teamFileOf } from '../shared/team-file.ts';
 import { shell } from './connection.ts';
 import { openInTab } from './links.ts';
+import type { PracticeReport } from '../shared/practices.ts';
 import { cancelAsking, closePane, emptyPanes, openPane, type PaneState, prunePanes, replacePane, swapPanes, toLargePane, usePane } from './layout.ts';
 
 // What the page knows: the agents sent by the daemon, the open panes, whether the connection is up, whether the
@@ -53,8 +54,9 @@ export interface UiState {
   /**
    * A panel asked from outside the page (the menu of the icon, the menu of a selection, the ⋯ of a pane), with when: the
    * app opens it. `from`: the panel of a new session opens to move this session to another folder (shared/moves.ts).
+   * `folder`: the folder of the best practices. `preset`: a new session with these already written (from the best practices).
    */
-  panelRequest?: { which: 'new' | 'prompts'; at: number; from?: string };
+  panelRequest?: { which: 'new' | 'prompts' | 'practices'; at: number; from?: string; folder?: string; preset?: SessionPreset };
   /** The menu of a selection in a pane: what you selected, and where you let go of the mouse in the pane. */
   selection?: SelectionMenuState;
   /** The last question or text sent from the menu of a selection: while the daemon answers, then why it did not go. */
@@ -134,6 +136,8 @@ export interface UiState {
   folderPicker?: { list?: FolderList };
   /** The agents of .claude/agents for the folder written in the panel of a new session: the last answer. */
   customAgents?: CustomAgents;
+  /** The best practices of a folder (shared/practices.ts): the folder asked last, and what the daemon found. */
+  practices?: { asked: string; busy: boolean; ok?: boolean; report?: PracticeReport; error?: string };
   /** A page in a browser without a token that works: `forchetta open` gives it one. */
   needsOpen?: boolean;
   /** Saving the settings from their panel: under way, or how it went (and what waits for a restart). */
@@ -203,7 +207,14 @@ function loadSeen(): Record<string, number> | undefined {
 export const canOpen = (agent: Agent | undefined): boolean => agent !== undefined && agent.control.kind === 'tmux' && agent.state !== 'ended';
 
 /** The actions of the page that wait for an answer of the daemon, each with its busy flag. */
-const BUSY_KEYS = ['recall', 'selectionSend', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'featureSet', 'describe', 'autoEdit', 'reopening'] as const satisfies readonly (keyof UiState)[];
+const BUSY_KEYS = ['recall', 'selectionSend', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'featureSet', 'describe', 'autoEdit', 'reopening', 'practices'] as const satisfies readonly (keyof UiState)[];
+
+/** A new session with its fields already written: the folder, the mode, the first prompt. */
+export interface SessionPreset {
+  folder: string;
+  mode?: string;
+  prompt?: string;
+}
 
 /** What an action says when the daemon was not there to take it. */
 export const NOT_SENT = 'not sent: the daemon of Forchetta is not connected (the page reconnects by itself; try again in a moment)';
@@ -423,6 +434,12 @@ export class Store {
     }
     if (message.type === 'linkNotOpened') {
       openInTab(message.url);
+      return;
+    }
+    if (message.type === 'practices') {
+      // An answer for a folder asked before the last one: the panel has moved on.
+      if (this.state.practices?.asked !== message.asked) return;
+      this.set({ practices: 'error' in message ? { asked: message.asked, busy: false, ok: false, error: message.error } : { asked: message.asked, busy: false, ok: true, report: { asked: message.asked, at: message.at, findings: message.findings, ...(message.claude ? { claude: message.claude } : {}) } } });
       return;
     }
     if (message.type === 'crewTemplates') {
@@ -730,6 +747,22 @@ export class Store {
   }
 
   /** The panel of a new session, to move this one to another folder: it closes once the new one has started. */
+  /** The panel of the best practices, for a folder; it checks it at once. */
+  requestPractices(folder: string): void {
+    this.set({ panelRequest: { which: 'practices', at: Date.now(), folder } });
+  }
+
+  /** The panel of a new session, with its fields already written. */
+  requestSession(preset: SessionPreset): void {
+    this.set({ panelRequest: { which: 'new', at: Date.now(), preset } });
+  }
+
+  /** What the rules of the best practices find in a folder: the answer goes to `practices`. */
+  checkPractices(folder: string): void {
+    this.set({ practices: { asked: folder, busy: true } });
+    this.send({ type: 'checkPractices', folder });
+  }
+
   requestMove(agentId: string): void {
     this.set({ panelRequest: { which: 'new', at: Date.now(), from: agentId } });
   }

@@ -16,6 +16,7 @@ import type { QuickPrompt } from '../shared/prompts.ts';
 import type { SkillInfo } from '../shared/skills.ts';
 import type { SystemInfo } from '../shared/system.ts';
 import type { FolderList } from './folder-list.ts';
+import type { PracticesAnswer } from '../shared/practices.ts';
 import type { CustomAgents } from '../shared/custom-agents.ts';
 import { isLocalHost, isOwnOrigin } from './origin.ts';
 import type { UpdateInfo } from '../shared/updates.ts';
@@ -74,6 +75,8 @@ export type ServerMessage =
   | ({ type: 'folders'; now: number } & FolderList)
   /** A link the daemon did not open in the default browser, for the window that asked: it opens it itself (openUrl). */
   | { type: 'linkNotOpened'; now: number; url: string }
+  /** The best practices of a folder, for the window that asked (checkPractices), or why they could not be checked. */
+  | ({ type: 'practices'; now: number } & PracticesAnswer)
   /** The agents of .claude/agents a new session in a folder can run as, for the panel that asked (listCustomAgents). */
   | ({ type: 'customAgents'; now: number } & CustomAgents)
   /** How a change of a team went (a member added, taken away, → / ⇄), or a template saved: for the window that asked. */
@@ -215,6 +218,8 @@ export type ClientMessage =
   | { type: 'listFolders'; folder?: string }
   /** A link, in the default browser of the system: where no app is around the page (daemon/links.ts). */
   | { type: 'openUrl'; url: string }
+  /** The best practices of Claude Code that can be checked in a folder (shared/practices.ts). */
+  | { type: 'checkPractices'; folder: string }
   /** The agents of .claude/agents for a folder, as the panel of a new session has it written. */
   | { type: 'listCustomAgents'; folder: string }
   /** Run `claude update`, or hide the line of the last one. */
@@ -300,6 +305,8 @@ export interface HubOptions {
   onListFolders?: (folder: string | undefined) => FolderList;
   /** A link of the page, in the default browser of the system; false when it did not open. */
   onOpenUrl?: (url: string) => Promise<boolean>;
+  /** What the rules of the best practices find in a folder (daemon/practices.ts). */
+  onCheckPractices?: (folder: string) => Promise<PracticesAnswer>;
   /** The agents a new session in a folder can run as (claude --agent). */
   onListCustomAgents?: (folder: string) => CustomAgents;
   /** A request from you to a team. */
@@ -573,6 +580,12 @@ export class Hub {
           );
         } else if (message.type === 'listFolders' && this.options.onListFolders) {
           this.send(ws, { type: 'folders', now: Date.now(), ...this.options.onListFolders(typeof message.folder === 'string' ? message.folder.slice(0, 4096) : undefined) });
+        } else if (message.type === 'checkPractices' && typeof message.folder === 'string' && this.options.onCheckPractices) {
+          const asked = message.folder.slice(0, 4096);
+          void this.options.onCheckPractices(asked).then(
+            (answer) => this.send(ws, { type: 'practices', now: Date.now(), ...answer }),
+            (error: unknown) => this.send(ws, { type: 'practices', now: Date.now(), asked, error: String(error) }),
+          );
         } else if (message.type === 'openUrl' && typeof message.url === 'string' && this.options.onOpenUrl) {
           const url = message.url;
           void this.options.onOpenUrl(url).then(
