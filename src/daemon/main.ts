@@ -1182,11 +1182,11 @@ function main(): void {
 
   // Whether a claude process shows its dialogs in a terminal: read once per pid (see process.ts).
   const interactiveByPid = new Map<number, Promise<boolean>>();
-  const isInteractive = (pid: number): Promise<boolean> => {
+  const isInteractive = (pid: number, timeoutMs?: number): Promise<boolean> => {
     const known = interactiveByPid.get(pid);
     if (known) return known;
     if (interactiveByPid.size > 500) interactiveByPid.clear();
-    const asked = readCommandLine(pid).then((line) => {
+    const asked = readCommandLine(pid, timeoutMs).then((line) => {
       // Not told this time: asked again at the next permission.
       if (line === undefined) {
         interactiveByPid.delete(pid);
@@ -1321,8 +1321,9 @@ function main(): void {
         hookSeen = true;
         hub?.systemChanged();
       }
-      // On Windows the answer takes a second or two: asked before the first permission needs it.
-      if (WINDOWS && payload.hook_event_name === 'SessionStart' && agent.pid) void isInteractive(agent.pid);
+      // On Windows the answer takes a second or two, and more than 8 on a busy PC: asked before the first permission
+      // needs it, with time enough. A permission that comes meanwhile waits for this same answer.
+      if (WINDOWS && payload.hook_event_name === 'SessionStart' && agent.pid) void isInteractive(agent.pid, 45_000);
       commander?.hook(agent, payload);
       crews.hook(agent, payload);
       permissions?.hook(agent, payload);

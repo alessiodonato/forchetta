@@ -11,14 +11,17 @@ import { windowsPowerShell } from '../shared/windows.ts';
 /** Windows has no ps: its PowerShell says it. */
 const COMMAND_LINE_ARGS = (pid: number): string[] => ['-NoProfile', '-NonInteractive', '-Command', `[Console]::OutputEncoding=[Text.Encoding]::UTF8; (Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`];
 
-/** The command line of a process, as ps shows it, or undefined when ps cannot tell. */
-export function readCommandLine(pid: number): Promise<string | undefined> {
+/**
+ * The command line of a process, as ps shows it, or undefined when ps cannot tell in time. On Windows 12 s: a
+ * permission waits 15 s for the daemon (src/hook/main.ts), and PowerShell took more than 8 on a busy PC.
+ */
+export function readCommandLine(pid: number, timeoutMs = WINDOWS ? 12_000 : 3000): Promise<string | undefined> {
   return new Promise((resolve) => {
     if (WINDOWS) {
-      execFile(windowsPowerShell(), COMMAND_LINE_ARGS(pid), { timeout: 8000, windowsHide: true }, (error, stdout) => resolve(error ? undefined : String(stdout).trim() || undefined));
+      execFile(windowsPowerShell(), COMMAND_LINE_ARGS(pid), { timeout: timeoutMs, windowsHide: true }, (error, stdout) => resolve(error ? undefined : String(stdout).trim() || undefined));
       return;
     }
-    execFile(systemTool('ps'), ['-ww', '-o', 'args=', '-p', String(pid)], { timeout: 3000 }, (error, stdout) => {
+    execFile(systemTool('ps'), ['-ww', '-o', 'args=', '-p', String(pid)], { timeout: timeoutMs }, (error, stdout) => {
       const line = error ? '' : String(stdout).trim();
       resolve(line || undefined);
     });
