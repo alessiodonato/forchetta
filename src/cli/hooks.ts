@@ -1,7 +1,8 @@
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import { dirname, homedir, join, WINDOWS } from '../shared/fspath.ts';
+import { renameRetrying } from '../shared/rename.ts';
 import { type Config, detectArricurdai, loadConfig, resolveTool, saveConfig, which } from '../shared/config.ts';
 import { UserError } from '../shared/errors.ts';
 import { hookTargets, statusTargets } from '../shared/hook-targets.ts';
@@ -98,7 +99,7 @@ async function confirm(io: RunIO, showDiff: (() => void) | undefined): Promise<b
 }
 
 /** Writes the file in one step, through a symbolic link if there is one, with the permissions of the old file. */
-function writeSettings(file: string, text: string): string | undefined {
+export function writeSettings(file: string, text: string, rename: (from: string, to: string) => void = renameRetrying): string | undefined {
   const target = existsSync(file) ? realpathSync(file) : file;
   mkdirSync(dirname(target), { recursive: true });
   let backup: string | undefined;
@@ -111,7 +112,14 @@ function writeSettings(file: string, text: string): string | undefined {
   const temporary = `${target}.forchetta-${process.pid}`;
   writeFileSync(temporary, text);
   if (existsSync(target)) chmodSync(temporary, statSync(target).mode & 0o777);
-  renameSync(temporary, target);
+  try {
+    // On Windows a session or an antivirus may hold the settings open for a moment (shared/rename.ts).
+    rename(temporary, target);
+  } catch (error) {
+    // The settings stay as they were, and no copy of ours is left next to them.
+    rmSync(temporary, { force: true });
+    throw error;
+  }
   return backup;
 }
 
