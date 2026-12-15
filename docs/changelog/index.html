@@ -180,6 +180,22 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.13.6">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.6">0.13.6</a></strong><time datetime="2026-12-15">15 Dec 2026</time></p>
+    <div class="what">
+      <h2>The optional features turn on and off in Settings</h2>
+      <p>Each optional feature has its button in Settings, where Forchetta can do it from there, and it counts at once: the summaries by Haiku, with the Anthropic API key pasted there and kept in the private folder, readable only by you; arricurdAI and its note before <code>/clear</code>, which Forchetta no longer runs once turned off; the daemon kept alive by macOS, which restarts the daemon as <code>forchetta daemon keepalive</code> does.</p>
+      <p>Also: <code>forchetta daemon keepalive on</code> stops nothing from a folder macOS protects, such as <code>~/Desktop</code>, where launchd cannot start the daemon, and elsewhere says OK only once macOS runs it.</p>
+      <p class="more"><a href="../manual.html#settings">Settings, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/c3da2473f31b1b7960d2e52dca23b7a749862bb8"><code>c3da247</code></a><span>Settings: a button turns the Haiku summaries on and off, with the key pasted there</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/9e738657814386315ee9b92e3665cc57ee295475"><code>9e73865</code></a><span>Settings: buttons turn arricurdAI and its note before /clear off and on</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/383c9466b48ca38e4f4d2f910ccf90cc92068e3c"><code>383c946</code></a><span>Settings: a button keeps the daemon alive by macOS, or no longer, as the CLI does</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/3db5ca7d7f7961647163bfa197c63d46096619c5"><code>3db5ca7</code></a><span>Keepalive: none from a folder macOS protects, and no OK until macOS runs the daemon</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.5">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.5">0.13.5</a></strong><time datetime="2026-12-14">14 Dec 2026</time></p>
