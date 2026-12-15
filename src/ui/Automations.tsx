@@ -16,7 +16,7 @@ import {
 import { type CrewSummary, type CrewTemplate, paramsUsed, VALUE_MAX } from '../shared/crew.ts';
 import { MACHINE } from '../shared/machine.ts';
 import { crewUsage, usdText } from '../shared/present.ts';
-import { openLink } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import { lastPart, recentFolders } from './NewSession.tsx';
 import { useReturnFocus } from './focus.ts';
 import { CHOOSE_FOLDER, keyText } from './platform.ts';

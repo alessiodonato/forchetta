@@ -8,7 +8,7 @@ import { cleanBudget, CREW_NAME_MAX, type CrewTemplate, DELIVERABLE_MAX, MEMBER_
 import { DESCRIBE_MAX, describeChatPrompt } from '../shared/describe.ts';
 import { eventLine, type ReplayData, replayAt, type ReplayEvent } from '../shared/replay.ts';
 import { allSkills, SKILL_GROUPS, type SkillInfo, SKILLS_PER_AGENT_MAX, skillById, skillUrl } from '../shared/skills.ts';
-import { openLink } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import { lastPart, MODELS, MODES, recentFolders } from './NewSession.tsx';
 import { TALK_TEXT } from './NewTeam.tsx';
 import { useReturnFocus } from './focus.ts';
@@ -730,7 +730,15 @@ function ImportTeam({ store }: { store: Store }) {
           {file.ask.map((skill) => (
             <li key={skill.id}>
               <strong>{skill.id}</strong>{' '}
-              <a href={`https://github.com/${skill.repo}/tree/${skill.commit}/${skill.path}`} target="_blank" rel="noreferrer">
+              <a
+                href={`https://github.com/${skill.repo}/tree/${skill.commit}/${skill.path}`}
+                target="_blank"
+                rel="noreferrer"
+                onClick={(event) => {
+                  event.preventDefault();
+                  openLink(event.currentTarget.href);
+                }}
+              >
                 {skill.repo}/{skill.path}
               </a>{' '}
               <code>{skill.commit.slice(0, 7)}</code>

@@ -1,23 +1,15 @@
 import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Agent } from '../shared/agent.ts';
-import { type ArtifactLink, openableUrl } from '../shared/artifacts.ts';
+import type { ArtifactLink } from '../shared/artifacts.ts';
 import { agoShort } from '../shared/present.ts';
-import { shell } from './connection.ts';
 import { ToolIcon } from './icons.tsx';
+import { openLink } from './links.ts';
 
 // The artifacts of claude.ai a session published or opened (shared/artifacts.ts), in its box and in the header of
 // its pane: one opens with a click, several in a short list. They open in the default browser, where you are
-// signed in to claude.ai: the app asks macOS to open the link, and checks it first. The list is drawn over the page,
-// at the button: a box hides what goes past its edges, and the bar of its commands covers its last line on hover.
-
-/** Opens a link in the default browser: through the app, or a new tab when the page runs in a browser. */
-export function openLink(url: string): void {
-  if (!openableUrl(url)) return;
-  const app = shell();
-  if (app) app.postMessage({ type: 'openUrl', url });
-  else window.open(url, '_blank', 'noopener,noreferrer');
-}
+// signed in to claude.ai (ui/links.ts). The list is drawn over the page, at the button: a box hides what goes past
+// its edges, and the bar of its commands covers its last line on hover.
 
 /** "1 artifact", "3 artifacts". */
 export const artifactsLabel = (count: number): string => `${count} ${count === 1 ? 'artifact' : 'artifacts'}`;

@@ -72,6 +72,8 @@ export type ServerMessage =
   | { type: 'folderChosen'; now: number; path: string }
   /** The folders inside a folder, for the panel of the page that chooses one (listFolders). */
   | ({ type: 'folders'; now: number } & FolderList)
+  /** A link the daemon did not open in the default browser, for the window that asked: it opens it itself (openUrl). */
+  | { type: 'linkNotOpened'; now: number; url: string }
   /** The agents of .claude/agents a new session in a folder can run as, for the panel that asked (listCustomAgents). */
   | ({ type: 'customAgents'; now: number } & CustomAgents)
   /** How a change of a team went (a member added, taken away, → / ⇄), or a template saved: for the window that asked. */
@@ -211,6 +213,8 @@ export type ClientMessage =
   | { type: 'chooseFolder'; folder?: string }
   /** The folders inside a folder: where there is no panel of macOS, the page has its own. */
   | { type: 'listFolders'; folder?: string }
+  /** A link, in the default browser of the system: where no app is around the page (daemon/links.ts). */
+  | { type: 'openUrl'; url: string }
   /** The agents of .claude/agents for a folder, as the panel of a new session has it written. */
   | { type: 'listCustomAgents'; folder: string }
   /** Run `claude update`, or hide the line of the last one. */
@@ -294,6 +298,8 @@ export interface HubOptions {
   onChooseFolder?: (folder: string | undefined) => Promise<string | undefined>;
   /** The folders inside a folder, for the panel of the page. */
   onListFolders?: (folder: string | undefined) => FolderList;
+  /** A link of the page, in the default browser of the system; false when it did not open. */
+  onOpenUrl?: (url: string) => Promise<boolean>;
   /** The agents a new session in a folder can run as (claude --agent). */
   onListCustomAgents?: (folder: string) => CustomAgents;
   /** A request from you to a team. */
@@ -567,6 +573,17 @@ export class Hub {
           );
         } else if (message.type === 'listFolders' && this.options.onListFolders) {
           this.send(ws, { type: 'folders', now: Date.now(), ...this.options.onListFolders(typeof message.folder === 'string' ? message.folder.slice(0, 4096) : undefined) });
+        } else if (message.type === 'openUrl' && typeof message.url === 'string' && this.options.onOpenUrl) {
+          const url = message.url;
+          void this.options.onOpenUrl(url).then(
+            (opened) => {
+              if (!opened) this.send(ws, { type: 'linkNotOpened', now: Date.now(), url });
+            },
+            (error: unknown) => {
+              this.options.log(`a link: ${String(error)}`, 'warn');
+              this.send(ws, { type: 'linkNotOpened', now: Date.now(), url });
+            },
+          );
         } else if (message.type === 'listCustomAgents' && typeof message.folder === 'string' && this.options.onListCustomAgents) {
           this.send(ws, { type: 'customAgents', now: Date.now(), ...this.options.onListCustomAgents(message.folder.slice(0, 4096)) });
         } else if (message.type === 'crewThread' && typeof message.crewId === 'string' && this.options.crewThread) {

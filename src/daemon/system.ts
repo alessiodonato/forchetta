@@ -9,6 +9,7 @@ import { type EditableSettings, newerThanTested, type OptionalFeature, PROTOCOL,
 import { VERSION } from '../shared/version.ts';
 import type { KeySource } from './anthropic-key.ts';
 import { launchAgentFile, protectedFolder } from './launch-agent.ts';
+import { opensLinks } from './links.ts';
 import { opensAtLogin } from './open-at-login.ts';
 import { opensAtSignIn } from './sign-in.ts';
 
@@ -220,6 +221,7 @@ export function systemInfo(inputs: SystemInputs): SystemInfo {
   return {
     version: VERSION,
     ...(PLATFORM ? { platform: PLATFORM } : {}),
+    ...(opensLinks() ? { opensLinks: true } : {}),
     protocol: PROTOCOL,
     checks: setupChecks(inputs),
     features: optionalFeatures(inputs),

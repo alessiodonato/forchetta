@@ -6,7 +6,7 @@ import { startAmbient, stopAmbient } from './ambient.ts';
 import { Announcer } from './Announcer.tsx';
 import { Palette, type PaletteCommand, ShortcutsSheet } from './Palette.tsx';
 import { CopyCommand, MANUAL, SettingsPanel, SetupChecks } from './Settings.tsx';
-import { openLink } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import { applyTheme, resolvedTheme } from './theme.ts';
 import { keyText } from './platform.ts';
 import { FolderPicker } from './FolderPicker.tsx';

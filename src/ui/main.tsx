@@ -5,6 +5,7 @@ import { carriesFiles } from './attach.ts';
 import { connectAttention } from './attention.ts';
 import { browserShell } from './browser-shell.ts';
 import { Connection, shell } from './connection.ts';
+import { openLinksThrough } from './links.ts';
 import { setHidden } from './motion.ts';
 import { IS_MAC, keepTextHere } from './platform.ts';
 import { Store } from './store.ts';
@@ -32,6 +33,8 @@ window.addEventListener('drop', (event) => {
 
 const store = new Store();
 const connection = new Connection(store);
+// Without the app, the links go to your default browser through the daemon, where it can.
+openLinksThrough((url) => store.openLink(url));
 // For the tests of the app (and the curious): the terminals of the open panes.
 window.forchettaDebug = { terminals: new Map(), store };
 

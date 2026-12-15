@@ -23,6 +23,7 @@ let savedPrompts: unknown = [{ name: 'Explain', text: 'Explain:\n{selection}', m
 const FAILED_UPDATE = { failed: { at: 1_794_000_000_000, from: '2.1.322', status: 'install_failed' } };
 const foldersAsked: (string | undefined)[] = [];
 const featuresAsked: unknown[] = [];
+const linksAsked: string[] = [];
 
 beforeAll(async () => {
   mkdirSync(uiDir);
@@ -54,6 +55,11 @@ beforeAll(async () => {
       return folder === '~/cancel' ? undefined : '/Users/you/projects/shop';
     },
     onListFolders: (folder) => ({ path: folder ?? '/home/you', folders: ['shop'], places: [{ label: 'home', path: '/home/you' }] }),
+    onOpenUrl: async (url) => {
+      linksAsked.push(url);
+      if (url.includes('broken')) throw new Error('spawn broke');
+      return url.startsWith('https://claude.ai/');
+    },
     onListCustomAgents: (folder) => ({ asked: folder, agents: folder === '~/shop' ? [{ name: 'secretary', description: 'Keeps the diary', scope: 'project', path: '/x/secretary.md' }] : [] }),
     prompts: () => savedPrompts as never,
     onSavePrompts: (prompts) => {
@@ -233,6 +239,27 @@ describe('the buttons of the optional features in Settings', () => {
     expect(messages.filter((message) => message.type === 'settings')).toEqual([{ type: 'settings', now: expect.any(Number), settings: { replace: 'lru', arricurdaiNotes: false } }]);
     expect(messages.filter((message) => message.type === 'today').map((message) => 'today' in message)).toEqual([true, false]);
     socket.close();
+  });
+});
+
+describe('a link, from a page in a browser', () => {
+  it('goes to the daemon, which opens it in the default browser; the window that asked opens it itself when it did not', async () => {
+    const asking = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    const other = await connect(TOKEN, `http://127.0.0.1:${port}`);
+    await sleep(30);
+    asking.socket.send(JSON.stringify({ type: 'openUrl', url: 'https://claude.ai/artifact/x' }));
+    asking.socket.send(JSON.stringify({ type: 'openUrl', url: 'https://example.com/' }));
+    asking.socket.send(JSON.stringify({ type: 'openUrl', url: 'https://example.com/broken' }));
+    asking.socket.send(JSON.stringify({ type: 'openUrl', url: 42 }));
+    await sleep(30);
+    expect(linksAsked).toEqual(['https://claude.ai/artifact/x', 'https://example.com/', 'https://example.com/broken']);
+    expect(asking.messages.filter((message) => message.type === 'linkNotOpened')).toEqual([
+      { type: 'linkNotOpened', now: expect.any(Number), url: 'https://example.com/' },
+      { type: 'linkNotOpened', now: expect.any(Number), url: 'https://example.com/broken' },
+    ]);
+    expect(other.messages.some((message) => message.type === 'linkNotOpened')).toBe(false);
+    asking.socket.close();
+    other.socket.close();
   });
 });
 

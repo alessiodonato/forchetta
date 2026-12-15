@@ -5,7 +5,7 @@ import '@xterm/xterm/css/xterm.css';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { SessionColor } from '../shared/agent.ts';
 import { linksIn } from '../shared/artifacts.ts';
-import { openLink } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import { pastedFiles } from './attach.ts';
 import { token } from './connection.ts';
 import { GlyphFilter } from './glyphs.ts';

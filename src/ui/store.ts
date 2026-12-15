@@ -21,6 +21,7 @@ import type { UpdateInfo } from '../shared/updates.ts';
 import { panesBefore } from './reload.ts';
 import { teamFileName, teamFileOf } from '../shared/team-file.ts';
 import { shell } from './connection.ts';
+import { openInTab } from './links.ts';
 import { cancelAsking, closePane, emptyPanes, openPane, type PaneState, prunePanes, replacePane, swapPanes, toLargePane, usePane } from './layout.ts';
 
 // What the page knows: the agents sent by the daemon, the open panes, whether the connection is up, whether the
@@ -418,6 +419,10 @@ export class Store {
     if (message.type === 'folderChosen') {
       // As the panel of the app does: the field of the panel that asked takes it.
       window.forchettaFolder?.(message.path);
+      return;
+    }
+    if (message.type === 'linkNotOpened') {
+      openInTab(message.url);
       return;
     }
     if (message.type === 'crewTemplates') {
@@ -878,6 +883,11 @@ export class Store {
   saveRole(preset: Omit<RolePreset, 'builtin' | 'modified'>, previous?: string): void {
     this.set({ crewEdit: { action: 'saveRolePreset', busy: true, at: Date.now() } });
     this.send({ type: 'saveRolePreset', preset, ...(previous !== undefined ? { previous } : {}) });
+  }
+
+  /** A link in the default browser, through the daemon where it opens them (ui/links.ts); false: it did not go. */
+  openLink(url: string): boolean {
+    return this.state.system?.opensLinks === true && this.send({ type: 'openUrl', url });
   }
 
   /**

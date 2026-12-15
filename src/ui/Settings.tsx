@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { EditableSettings, FeatureRequest, OptionalFeature, SetupCheck, SystemInfo } from '../shared/system.ts';
-import { openLink } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import { askNotifications, notificationState } from './browser-shell.ts';
 import { shell } from './connection.ts';
 import { useReturnFocus } from './focus.ts';

@@ -84,6 +84,8 @@ export interface SystemInfo {
   version: string;
   /** Where the daemon runs; undefined with one from before Linux and WSL, on a Mac. */
   platform?: 'macos' | 'linux' | 'wsl' | 'windows';
+  /** The daemon opens the links of the page in the default browser (daemon/links.ts): where no app is around it. */
+  opensLinks?: boolean;
   protocol: number;
   checks: SetupCheck[];
   features: OptionalFeature[];

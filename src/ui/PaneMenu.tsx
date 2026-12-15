@@ -1,7 +1,8 @@
 import { createPortal } from 'preact/compat';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { Agent } from '../shared/agent.ts';
-import { artifactName, menuPlace, openLink } from './Artifacts.tsx';
+import { artifactName, menuPlace } from './Artifacts.tsx';
+import { openLink } from './links.ts';
 import type { Ask } from './Commands.tsx';
 import type { Store } from './store.ts';
 
