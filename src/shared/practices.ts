@@ -26,6 +26,38 @@ export const MODES_FROM_USER_ONLY = '2.1.257';
 /** From this Claude Code, /skill-doctor shows what each skill costs and how often it runs. */
 export const SKILL_DOCTOR = '2.1.252';
 
+/**
+ * The Claude Code the rules were last checked with, against the official documentation and its changelog. Each night
+ * scripts/ci/practices-drift.mjs reads the changelog after it: once the lines it found are read and the rules changed
+ * where they must, this moves to the newest version read.
+ */
+export const PRACTICES_CHECKED = '2.1.347';
+
+/** The rules, by their id: each says, in PRACTICE_WATCH, what in the changelog of Claude Code concerns it. */
+export const PRACTICE_IDS = ['claude-md-long', 'claude-md-missing', 'test-command', 'rules-at-launch', 'permission-no-effect', 'mode-no-effect', 'bypass', 'env-readable', 'local-in-git', 'mcp-secret', 'skill-description-long', 'agent-all-tools', 'tips'] as const;
+
+/**
+ * What the rules rest on, as the changelog of Claude Code would write it: a line of a version after PRACTICES_CHECKED
+ * that matches is for the maintainer to read. Narrow on purpose: CLAUDE.md alone, subagents or auto mode are in many
+ * lines of each version.
+ */
+export const PRACTICE_WATCH: readonly { rules: readonly (typeof PRACTICE_IDS)[number][]; pattern: RegExp }[] = [
+  { rules: ['claude-md-long', 'claude-md-missing', 'test-command'], pattern: /CLAUDE\.md\b.*\b(?:loads?|loaded|loading|launch|lines|size|imports?|ancestor|parent|subdirector|truncat)|\b(?:loads?|loaded|loading|launch|lines|size|imports?|ancestor|parent|subdirector|truncat)\w*\b.*\bCLAUDE\.md/i },
+  { rules: ['rules-at-launch'], pattern: /\.claude\/rules|path-scoped rules?|`paths:?`/i },
+  { rules: ['permission-no-effect'], pattern: /permission rules?\b.*\b(?:match|wildcard|glob|ignor|accept|skip)|\b(?:NotebookEdit|Write|Glob)\([^)]/i },
+  { rules: ['mode-no-effect', 'bypass'], pattern: /\bdefaultMode\b.*\b(?:auto|bypass\w*|plan|manual|default|acceptEdits|dontAsk)\b|bypassPermissions|disableBypassPermissionsMode/ },
+  { rules: ['env-readable'], pattern: /\.env\b.*\b(?:deny|permission)|\b(?:deny|permission)\w*\b.*\.env\b/i },
+  { rules: ['local-in-git'], pattern: /(?:settings\.local\.json|CLAUDE\.local\.md)\b.*\b(?:git|ignor|commit|track)|\b(?:git|ignor|commit|track)\w*\b.*(?:settings\.local\.json|CLAUDE\.local\.md)/i },
+  { rules: ['mcp-secret'], pattern: /\.mcp\.json\b.*(?:\$\{|variable|expan)|(?:\$\{|variable|expan).*\.mcp\.json/i },
+  { rules: ['skill-description-long'], pattern: /skillListing|when_to_use|\bskills?\b.*\b(?:listing|descriptions?)\b.*\b(?:cut|truncat|limit|characters)/i },
+  { rules: ['agent-all-tools'], pattern: /subagents?\b.*\btools\b.*\b(?:inherit|omit)|\b(?:inherit|omit)\w*\b.*\btools\b.*\bsubagents?/i },
+  { rules: ['tips'], pattern: /\/(?:skill-doctor|fewer-permission-prompts)\b.*\b(?:remov|renam|replac|deprecat)|\b(?:remov|renam|replac|deprecat)\w*\b.*\/(?:skill-doctor|fewer-permission-prompts)/i },
+];
+
+/** The keys of the settings that the rules read, as paths in the schema of the settings; and the modes they name. */
+export const PRACTICE_SETTINGS = ['permissions.allow', 'permissions.deny', 'permissions.ask', 'permissions.defaultMode', 'skillListingMaxDescChars'] as const;
+export const PRACTICE_MODES = ['auto', 'bypassPermissions'] as const;
+
 export type MemoryScope = 'project' | 'local' | 'ancestor' | 'user' | 'nested';
 
 export interface MemoryFile {

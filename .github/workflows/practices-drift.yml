@@ -1,0 +1,43 @@
+# Each week, what the rules of the best practices rest on (src/shared/practices.ts) against what Claude Code says of
+# itself: the lines of its changelog after the version the rules were checked with, and the keys of its schema of the
+# settings (scripts/ci/practices-drift.mjs). Something new: an issue with the label practices-drift, for the maintainer
+# to read. Once a week and not each night: Claude Code comes out almost every day. By hand too.
+name: Best practices against Claude Code
+
+on:
+  schedule:
+    - cron: '41 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: practices-drift
+  cancel-in-progress: false
+
+jobs:
+  drift:
+    name: What Claude Code changed for the rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+
+      # The catalog is TypeScript with no dependencies: Node reads it as it is.
+      - name: Read the changelog and the schema, and open the issue
+        run: node --experimental-strip-types scripts/ci/practices-drift.mjs
