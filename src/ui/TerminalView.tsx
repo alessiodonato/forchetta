@@ -27,9 +27,10 @@ const FONTS = `"JetBrains Mono", ${FALLBACK_FONTS}`;
 
 /**
  * The links on line `y` (from 1) of the screen, for xterm.js. A link can go on over the next lines when the terminal
- * wraps a long line: the whole wrapped line is read, and each link is placed by its cells.
+ * wraps a long line: the whole wrapped line is read, and each link is placed by its cells. `over` is told when the
+ * pointer comes on a link and when it leaves it.
  */
-function linksAt(term: Terminal, y: number, open: (url: string) => void): ILink[] | undefined {
+function linksAt(term: Terminal, y: number, open: (url: string) => void, over: (on: boolean) => void): ILink[] | undefined {
   const buffer = term.buffer.active;
   let first = y - 1;
   while (first > 0 && buffer.getLine(first)?.isWrapped) first--;
@@ -45,9 +46,11 @@ function linksAt(term: Terminal, y: number, open: (url: string) => void): ILink[
       text: url,
       decorations: { pointerCursor: true, underline: true },
       hover: () => {
+        over(true);
         if (term.element) term.element.title = keyText('⌘-click to open in the browser');
       },
       leave: () => {
+        over(false);
         if (term.element) term.element.title = '';
       },
       activate: (event: MouseEvent, link: string) => {
@@ -132,6 +135,11 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
     const element = host.current;
     const auth = token();
     if (!element || !auth) return;
+    // The pointer on a link, of either kind: xterm.js tells when it comes on one and when it leaves.
+    let onLink = false;
+    const over = (on: boolean): void => {
+      onLink = on;
+    };
     const term = new Terminal({
       fontFamily: fontReady ? FONTS : FALLBACK_FONTS,
       fontSize: terminalFontSize(),
@@ -154,12 +162,14 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
         activate: (event, text) => {
           if (commandKey(event)) openLink(text);
         },
+        hover: () => over(true),
+        leave: () => over(false),
         allowNonHttpProtocols: false,
       },
     });
     // The links written as plain text: ⌘-click opens them in the browser. A plain click stays with tmux (its mouse is on).
     term.registerLinkProvider({
-      provideLinks: (y, callback) => callback(linksAt(term, y, (url) => openLink(url))),
+      provideLinks: (y, callback) => callback(linksAt(term, y, (url) => openLink(url), over)),
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -172,6 +182,18 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
     } catch {
       // No WebGL: xterm.js draws with the DOM.
     }
+    // A ⌘-click on a link (Ctrl elsewhere) is for the link alone. When the program asks for the mouse, as tmux does
+    // and Claude Code in fullscreen, xterm.js sends it the click too, and Claude Code opens a link clicked with Ctrl
+    // itself: a second time (issue #21). xterm.js 6.0 finds the links on the screen of the terminal and sends the mouse
+    // from the element around it, so the press stops in between; the terminal takes the keyboard, as on any press.
+    const screen = term.element?.querySelector<HTMLElement>('.xterm-screen');
+    const onLinkPress = (event: MouseEvent): void => {
+      if (!onLink || !commandKey(event) || term.modes.mouseTrackingMode === 'none') return;
+      event.preventDefault();
+      event.stopPropagation();
+      term.focus();
+    };
+    screen?.addEventListener('mousedown', onLinkPress);
     fit.fit();
     terminal.current = term;
     window.forchettaDebug?.terminals.set(agentId, term);
@@ -332,6 +354,7 @@ export function TerminalView({ agentId, shell = false, color, hosted = false, on
       observer.disconnect();
       cancelAnimationFrame(frame);
       element.removeEventListener('mousedown', onPointer, true);
+      screen?.removeEventListener('mousedown', onLinkPress);
       element.removeEventListener('paste', onPaste, true);
       if (pasteRef) pasteRef.current = undefined;
       window.removeEventListener('mousemove', onMove, true);
