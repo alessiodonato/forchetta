@@ -295,7 +295,11 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     check('a command of the box is typed, and the permission comes to the box', Boolean(asked), JSON.stringify(t.agents.get(a)?.queue ?? t.state(a)));
     if (asked) t.send({ type: 'permission', agentId: a, ticket: asked.ticket, behavior: 'allow' });
     else console.log(`     the log of the daemon: ${t.logTail()}`);
-    check('answered from the box, Claude goes on', Boolean(await until(() => existsSync(permFile))) && Boolean(await until(() => t.state(a) === 'idle')), t.state(a));
+    // Its turn ends by the Stop hook, or else by claude agents once the hooks have been quiet (20 s, then a
+    // reconciliation every 30 s at most): on windows-11-arm it took more than 30 s once.
+    const went = Boolean(await until(() => existsSync(permFile))) && Boolean(await until(() => t.state(a) === 'idle', 75_000));
+    check('answered from the box, Claude goes on', went, t.state(a));
+    if (!went && t.state(a) !== 'waiting') console.log(`     the box: ${JSON.stringify({ state: t.state(a), written: existsSync(permFile), waiting: t.agents.get(a)?.waiting, action: t.agents.get(a)?.action, lastEvent: t.agents.get(a)?.lastEvent })}\n     the log of the daemon: ${t.logTail()}`);
     if (t.state(a) === 'waiting') {
       console.log(`     the terminal: ${plain(term.text).replace(/\s+/g, ' ').slice(-700)}`);
       console.log(`     the box: ${JSON.stringify({ permission: t.agents.get(a)?.permission, outcome: t.agents.get(a)?.permissionOutcome, waiting: t.agents.get(a)?.waiting })}`);
