@@ -5813,6 +5813,17 @@ body.reordering * {
   background: rgba(var(--tint), 0.09);
 }
 
+/* Not read by Claude yet. */
+.read-you.pending {
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--text-2);
+}
+
+.read-you.pending.failed {
+  border-color: var(--red);
+}
+
 .read-you + .read-you {
   margin-top: -6px;
 }
@@ -5937,23 +5948,76 @@ body.reordering * {
 .read-to-end {
   position: absolute;
   right: 18px;
-  bottom: 52px;
+  bottom: 84px;
   box-shadow: 0 2px 10px var(--shadow);
 }
 
 .read-foot {
   display: flex;
   flex: none;
-  align-items: center;
-  gap: 12px;
-  padding: 7px 12px 7px 20px;
-  border-top: 1px solid var(--line);
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 780px;
+  max-height: 60%;
+  margin: 0 auto;
+  padding: 6px 20px 12px;
   font-size: 12px;
 }
 
-.read-foot > .permission {
+.read-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+/* The field: as tall as what is in it, up to a third of a window. */
+.read-write {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 6px 8px;
+  padding: 6px 6px 6px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.read-write:focus-within {
+  border-color: var(--claude);
+}
+
+.read-write textarea {
+  -webkit-appearance: none;
+  appearance: none;
   flex: 1;
+  box-sizing: border-box;
   min-width: 0;
+  max-height: 32vh;
+  padding: 3px 0;
+  overflow-y: auto;
+  resize: none;
+  border: 0;
+  outline: none;
+  background: transparent;
+  font: 13.5px/1.5 var(--ui);
+  color: var(--text);
+}
+
+.read-write textarea::placeholder {
+  color: var(--text-3);
+}
+
+.read-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.read-error {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--red);
 }
 
 .read-now {

@@ -78,6 +78,23 @@ describe('the conversation in a transcript', () => {
     expect(userItem('see <b>this</b>\n<system-reminder>x</system-reminder>')).toMatchObject({ kind: 'you', text: 'see <b>this</b>' });
   });
 
+  it('knows what waits for Claude to read it, until it is read', () => {
+    const queue = (operation: string, content?: string): string => JSON.stringify({ type: 'queue-operation', operation, timestamp: at, sessionId: 's', ...(content === undefined ? {} : { content }) });
+    const parser = new ConversationParser();
+    for (const text of [queue('enqueue', 'one'), queue('enqueue', '<task-notification>…</task-notification>'), queue('enqueue', 'two')]) parser.line(text);
+    expect(parser.queued).toEqual(['one', 'two']);
+    // Read in the turn, with its text; or at the next turn, in order.
+    parser.line(queue('remove', 'two'));
+    expect(parser.queued).toEqual(['one']);
+    parser.line(queue('dequeue'));
+    parser.line(queue('dequeue'));
+    expect(parser.queued).toEqual([]);
+  });
+
+  it('shows what was pasted as a part of the message', () => {
+    expect(userItem('look\n\n<pasted_content id="42aa">\n\nline 1\nline 2\n</pasted_content id="42aa">')).toMatchObject({ text: 'look\n\nline 1\nline 2' });
+  });
+
   it('counts the images of a message, also of one with no words', () => {
     const image = { type: 'image', source: {} };
     expect(read(line('user', [image, { type: 'text', text: 'what is this?' }, { type: 'text', text: '[Image: source: /tmp/a.png]' }]))).toMatchObject([{ kind: 'you', text: 'what is this?', images: 1 }]);
@@ -203,7 +220,7 @@ describe('reading it as it grows', () => {
 });
 
 describe('what the page keeps', () => {
-  const view: ConversationView = { key: '1.0', version: 3, earlier: false, items: [{ kind: 'you', text: 'a' }, { kind: 'claude', text: 'b' }] };
+  const view: ConversationView = { key: '1.0', version: 3, earlier: false, queued: [], items: [{ kind: 'you', text: 'a' }, { kind: 'claude', text: 'b' }] };
   it('does not take an update of another conversation, or from later than what it has', () => {
     expect(withUpdate(view, { key: '2.0', version: 4, since: 3, total: 2, items: [] })).toBeUndefined();
     expect(withUpdate(view, { key: '1.0', version: 6, since: 5, total: 2, items: [] })).toBeUndefined();

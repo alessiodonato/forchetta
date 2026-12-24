@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { type Agent, displayName, STATE_LABEL } from '../shared/agent.ts';
 import { canMove } from '../shared/moves.ts';
 import { activity } from '../shared/present.ts';
-import { type Ask, CommandAsk, CommandButtons, CommandStatus } from './Commands.tsx';
+import { type Ask, CommandAsk, CommandButtons, CommandStatus, currentCommand } from './Commands.tsx';
 import { GuardLines } from './Guard.tsx';
 import { ArtifactsButton } from './Artifacts.tsx';
 import { carriesFiles, uploadAttachment } from './attach.ts';
@@ -56,14 +56,17 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
   /** One after the other, each path pasted when its file is saved; what fails is said, and the others go on. */
   const attach = async (files: File[]): Promise<void> => {
     if (!canAttach || files.length === 0) return;
-    // Their paths go into the prompt, which is in the terminal.
-    store.compress(agent.id, false);
     const failed: string[] = [];
     for (const [index, file] of files.entries()) {
       const name = file.name || 'the image';
       setAttaching({ text: files.length > 1 ? `Attaching ${name} (${index + 1} of ${files.length})…` : `Attaching ${name}…` });
       try {
         const text = await uploadAttachment(agent.id, file);
+        // In the compressed view the message is written there.
+        if (store.state.compressed.has(agent.id)) {
+          store.addToDraft(agent.id, `${text.trim()} `);
+          continue;
+        }
         if (!paste.current) throw new Error('the terminal of the pane is closed');
         paste.current(text);
       } catch (error) {
@@ -180,7 +183,8 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
           <CommandAsk key={ask} agent={agent} store={store} ask={ask} onDone={() => setAsk(undefined)} />
         </div>
       )}
-      <CommandStatus agent={agent} store={store} now={now} />
+      {/* Of a message written in the compressed view, it is said there. */}
+      {!(compressed && currentCommand(agent, now)?.live) && <CommandStatus agent={agent} store={store} now={now} />}
       {(agent.heldBack || agent.holding) && !ended && (
         <div class="pane-guard">
           <GuardLines agent={agent} store={store} />
@@ -264,7 +268,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
             onPasteFiles={canAttach ? (files) => void attach(files) : undefined}
           />
         </div>
-        {compressed && <Reading agent={agent} store={store} focusKey={focusKey} ended={ended} onUse={() => onUse(agent.id)} onTerminal={() => store.compress(agent.id, false)} />}
+        {compressed && <Reading agent={agent} store={store} focusKey={focusKey} ended={ended} onUse={() => onUse(agent.id)} onAsk={askFor} onAttach={canAttach ? (files) => void attach(files) : undefined} onTerminal={() => store.compress(agent.id, false)} />}
         {dropping && <p class="pane-drop">Drop to attach: the path goes into the prompt</p>}
         {selection && (
           // Over the terminal, with its coordinates: the menu opens where the mouse was let go.

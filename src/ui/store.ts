@@ -1,4 +1,4 @@
-import type { Agent, ClaudeUpdateInfo, FileChange, RecallMatch, SessionColor, SubagentStep, TodayInfo, UsageLimits } from '../shared/agent.ts';
+import { type Agent, type ClaudeUpdateInfo, type FileChange, MESSAGE_MAX, type RecallMatch, type SessionColor, type SubagentStep, type TodayInfo, type UsageLimits } from '../shared/agent.ts';
 import { type ConversationView, withUpdate } from '../shared/conversation.ts';
 import { resultAt } from '../shared/present.ts';
 import { subagentActive, subagentKey } from '../shared/present.ts';
@@ -67,6 +67,10 @@ export interface UiState {
   selection?: SelectionMenuState;
   /** The last question or text sent from the menu of a selection: while the daemon answers, then why it did not go. */
   selectionSend?: { action: 'ask' | 'insert'; busy: boolean; error?: string };
+  /** A message of the compressed view on its way to the daemon, or why it was not taken. */
+  saying?: { agentId: string; busy: boolean; error?: string };
+  /** The draft of a session was changed from outside its field, at this time. */
+  drafted?: { agentId: string; at: number };
   /** Text just put into the prompt of a session: its pane takes the keyboard, to finish it. */
   inserted?: { agentId: string; at: number };
   /** The quick prompts of the menu of a selection. */
@@ -213,7 +217,7 @@ function loadSeen(): Record<string, number> | undefined {
 export const canOpen = (agent: Agent | undefined): boolean => agent !== undefined && agent.control.kind === 'tmux' && agent.state !== 'ended';
 
 /** The actions of the page that wait for an answer of the daemon, each with its busy flag. */
-const BUSY_KEYS = ['recall', 'selectionSend', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'featureSet', 'describe', 'autoEdit', 'reopening', 'practices'] as const satisfies readonly (keyof UiState)[];
+const BUSY_KEYS = ['recall', 'selectionSend', 'saying', 'promptsSave', 'spawn', 'crewSpawn', 'crewEdit', 'skillEdit', 'teamFile', 'crewRequest', 'settingsSave', 'featureSet', 'describe', 'autoEdit', 'reopening', 'practices'] as const satisfies readonly (keyof UiState)[];
 
 /** A new session with its fields already written: the folder, the mode, the first prompt. */
 export interface SessionPreset {
@@ -224,6 +228,8 @@ export interface SessionPreset {
 
 /** What an action says when the daemon was not there to take it. */
 export const NOT_SENT = 'not sent: the daemon of Forchetta is not connected (the page reconnects by itself; try again in a moment)';
+
+const DRAFT_KEY = 'forchetta.draft.';
 
 function without<T>(map: ReadonlyMap<string, T>, ids: readonly string[]): ReadonlyMap<string, T> {
   const left = new Map(map);
@@ -302,6 +308,16 @@ export class Store {
         selectionSend: undefined,
         ...(message.action === 'insert' ? { inserted: { agentId: message.agentId, at: Date.now() } } : {}),
       });
+      if (message.action === 'insert' && this.fromDraft === message.agentId) this.setDraft(message.agentId, '');
+      this.fromDraft = undefined;
+      return;
+    }
+    if (message.type === 'said') {
+      if (this.state.saying?.agentId !== message.agentId) return;
+      if (message.ok) {
+        this.setDraft(message.agentId, '');
+        this.set({ saying: undefined, drafted: { agentId: message.agentId, at: Date.now() } });
+      } else this.set({ saying: { agentId: message.agentId, busy: false, error: message.error ?? 'not sent' } });
       return;
     }
     if (message.type === 'prompts') {
@@ -1246,6 +1262,50 @@ export class Store {
     else compressed.delete(agentId);
     this.set({ compressed, ...(on ? {} : { conversations: without(this.state.conversations, [agentId]) }) });
   }
+
+  /** What is written in the compressed view of a session and not sent: it stays with another view, and if the page loads again. */
+  draft(agentId: string): string {
+    try {
+      return this.drafts.get(agentId) ?? sessionStorage.getItem(`${DRAFT_KEY}${agentId}`) ?? '';
+    } catch {
+      return '';
+    }
+  }
+
+  setDraft(agentId: string, text: string): void {
+    this.drafts.set(agentId, text);
+    try {
+      if (text) sessionStorage.setItem(`${DRAFT_KEY}${agentId}`, text);
+      else sessionStorage.removeItem(`${DRAFT_KEY}${agentId}`);
+    } catch {
+      // For this page only.
+    }
+  }
+
+  /** More text in the draft: the path of a file attached, or a message that did not go. */
+  addToDraft(agentId: string, text: string): void {
+    const draft = this.draft(agentId);
+    this.setDraft(agentId, draft && !/\s$/.test(draft) ? `${draft} ${text}` : `${draft}${text}`);
+    this.set({ drafted: { agentId, at: Date.now() } });
+  }
+
+  /** A message to a session, as typed in its terminal: the daemon types it (daemon/commands.ts). */
+  say(agentId: string, text: string): void {
+    // Scrolled back in the terminal, which is not on screen: the keys would go to tmux.
+    if (this.state.agents.get(agentId)?.scrolledBack) this.scrollEnd(agentId);
+    if (text.length > MESSAGE_MAX) return this.set({ saying: { agentId, busy: false, error: `too long (${text.length} characters, ${MESSAGE_MAX} at most): put it in a file, and attach it` } });
+    this.set({ saying: { agentId, busy: true } });
+    this.send({ type: 'say', agentId, text });
+  }
+
+  /** A command of Claude Code, or a line for the shell, into the prompt of the terminal, not sent: its menu is there. */
+  draftToTerminal(agentId: string, text: string): void {
+    this.fromDraft = agentId;
+    this.insertText(agentId, text);
+  }
+
+  private readonly drafts = new Map<string, string>();
+  private fromDraft: string | undefined;
 
   /** Asks the daemon what changed in the conversation of a session: one request at a time. */
   readConversation(agentId: string, earlier = false): void {

@@ -986,6 +986,10 @@ function main(): void {
       const result = commander?.enqueueAsk(agentId, text, fromSelection) ?? { ok: false, error: 'the daemon is starting' };
       return result.ok ? { ok: true } : { ok: false, error: result.error };
     },
+    onSay: (agentId, text) => {
+      const result = commander?.enqueueAsk(agentId, text, false, true) ?? { ok: false, error: 'the daemon is starting' };
+      return result.ok ? { ok: true } : { ok: false, error: result.error };
+    },
     onInsert: (agentId, text) => commander?.insert(agentId, text) ?? Promise.resolve({ ok: false, error: 'the daemon is starting' }),
     prompts: () => quickPrompts.list(),
     onSavePrompts: (prompts) => quickPrompts.save(prompts),
@@ -1291,6 +1295,7 @@ function main(): void {
         log(`team template ${replaced ? 'replaced' : 'saved'} by a session: "${name}"`);
       }) ?? (await crewApi(crews, route, input)),
     guard: async (agent, payload) => {
+      commander?.toolComing(agent.id, payload.tool_use_id);
       const name = agent.team?.label ?? agent.project;
       const first = guard?.decide(agent, payload);
       let stop = first?.decision ? first : ((await guard?.decideCommit(agent, payload)) ?? (await mergeCheck(agent, payload)) ?? (await serverCheck(agent, payload)));

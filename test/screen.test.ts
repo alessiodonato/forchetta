@@ -18,6 +18,12 @@ describe('the input box of Claude Code', () => {
 
   it('shows a draft typed by someone', () => {
     expect(readPromptBox(screen('bozza'))).toEqual({ found: true, typed: 'una bozza scritta a mano' });
+    // With a message that waits for Claude, seen with 2.1.358: a hint, with the cursor on its first letter.
+    const rule = '\u001b[38;5;244m' + '─'.repeat(40);
+    const box = (inside: string): string => [rule, `\u001b[38;5;248m❯ ${inside}`, rule].join('\n');
+    expect(readPromptBox(box('\u001b[7m\u001b[39mP\u001b[0;2mress up to edit queued messages\u001b[0m'))).toEqual({ found: true, typed: '' });
+    // The cursor on a letter you typed is not of a hint.
+    expect(readPromptBox(box('\u001b[39mab\u001b[7mc\u001b[0md'))).toEqual({ found: true, typed: 'abcd' });
   });
 
   it('is not there while the answer of /btw is open', () => {

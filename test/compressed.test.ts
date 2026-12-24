@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent } from '../src/shared/agent.ts';
+import type { Agent, QueuedCommand } from '../src/shared/agent.ts';
 import type { ConversationItem } from '../src/shared/conversation.ts';
 import type { ClientMessage, ServerMessage } from '../src/daemon/hub.ts';
 import { Store } from '../src/ui/store.ts';
+import { commandOf, pendingMessages } from '../src/ui/Write.tsx';
 
 // The compressed view, on the side of the page: what it asks, and what it keeps of the answers.
 
@@ -93,5 +94,72 @@ describe('the compressed view in the page', () => {
     store.compress('s', true);
     store.apply({ type: 'removed', now: 0, ids: ['s'] } as unknown as ServerMessage);
     expect(store.state.compressed.size).toBe(0);
+  });
+});
+
+describe('the field of the compressed view', () => {
+  const command = (more: Partial<QueuedCommand>): QueuedCommand => ({ id: 'c', kind: 'ask', live: true, arg: 'hello\nthere', status: 'in-coda', createdAt: 1_000_000, ...more });
+  const pending = (commands: QueuedCommand[], items: ConversationItem[] = [], queued: string[] = [], state: Agent['state'] = 'working') => pendingMessages({ state, commands }, { items, queued }).map((message) => [message.text, message.note, message.failed ?? false]);
+
+  it('shows a message until the conversation has it', () => {
+    expect(pending([command({})])).toEqual([['hello\nthere', 'sending…', false]]);
+    expect(pending([command({ status: 'bloccato', reason: 'a dialog is open' })])).toEqual([['hello\nthere', 'a dialog is open', false]]);
+    expect(pending([command({ status: 'confermato', doneAt: Date.now() })])).toEqual([['hello\nthere', 'sent', false]]);
+    // Kept by Claude Code until the next step; then in the conversation.
+    expect(pending([command({ status: 'confermato', doneAt: Date.now() })], [], ['hello\nthere'])).toEqual([['hello\nthere', 'Claude reads it at its next step', false]]);
+    expect(pending([command({ status: 'confermato', doneAt: Date.now() })], [{ kind: 'you', text: 'hello\nthere', at: 1_000_500 }])).toEqual([]);
+    // The same words of an hour before are another message.
+    expect(pending([command({})], [{ kind: 'you', text: 'hello\nthere', at: 10 }])).toHaveLength(1);
+  });
+
+  it('keeps one that did not go, until another one goes', () => {
+    const failed = command({ status: 'fallito', reason: 'no pane', doneAt: 1 });
+    expect(pending([failed])).toEqual([['hello\nthere', 'not sent: no pane', true]]);
+    expect(pending([failed, command({ id: 'd', arg: 'again', status: 'confermato', doneAt: 1 })])).toEqual([]);
+  });
+
+  it('does not show the questions of the other menus, nor what a turn that is over kept', () => {
+    expect(pending([command({ live: undefined })])).toEqual([]);
+    expect(pending([], [], ['old'], 'idle')).toEqual([]);
+  });
+
+  it('knows a command from a message', () => {
+    expect(commandOf('/compact the api')).toEqual({ kind: 'compact', arg: 'the api' });
+    expect(commandOf('/clear')).toEqual({ kind: 'clear' });
+    expect(commandOf('/btw why?')).toEqual({ kind: 'btw', arg: 'why?' });
+    for (const text of ['/model', '/my-skill 12', '/btw', '!ls']) expect(commandOf(text)).toEqual({ kind: 'terminal' });
+    for (const text of ['/Users/ada/shop does not start', 'hello', 'a /compact here', '/ is the root']) expect(commandOf(text)).toBeUndefined();
+  });
+
+  it('empties the draft only once the daemon took it', () => {
+    const { store, sent } = page();
+    store.setDraft('s', 'hello');
+    store.say('s', 'hello');
+    expect(sent.at(-1)).toEqual({ type: 'say', agentId: 's', text: 'hello' });
+    store.apply({ type: 'said', now: 0, agentId: 's', ok: false, error: 'the session is read only or ended' });
+    expect(store.draft('s')).toBe('hello');
+    expect(store.state.saying).toEqual({ agentId: 's', busy: false, error: 'the session is read only or ended' });
+    store.say('s', 'hello');
+    store.apply({ type: 'said', now: 0, agentId: 's', ok: true });
+    expect(store.draft('s')).toBe('');
+    expect(store.state.saying).toBeUndefined();
+  });
+
+  it('does not send what is too long, and keeps it', () => {
+    const { store, sent } = page();
+    const text = 'x'.repeat(20_001);
+    store.setDraft('s', text);
+    const before = sent.length;
+    store.say('s', text);
+    expect(sent).toHaveLength(before);
+    expect(store.state.saying?.error).toMatch(/^too long \(20001 characters/);
+    expect(store.draft('s')).toBe(text);
+  });
+
+  it('puts the path of a file after what is written', () => {
+    const { store } = page();
+    store.setDraft('s', 'look at');
+    store.addToDraft('s', '/tmp/a.png ');
+    expect(store.draft('s')).toBe('look at /tmp/a.png ');
   });
 });

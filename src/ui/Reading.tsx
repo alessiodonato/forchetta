@@ -7,11 +7,14 @@ import { ToolIcon } from './icons.tsx';
 import { Markdown } from './Markdown.tsx';
 import { PermissionPrompt } from './Permission.tsx';
 import { onTerminalFontSize, terminalFontSize } from './prefs.ts';
+import type { Ask } from './Commands.tsx';
 import type { Store } from './store.ts';
+import { Pending, pendingMessages, Write } from './Write.tsx';
 
 // The compressed view of a pane: the conversation of its session to read, over its terminal. Your messages, the answers
-// of Claude laid out, and the tool calls between them in one line that opens. The terminal stays under it, as large as
-// it was (its size is the one of tmux), and is one click away: it is where you write, and answer its questions.
+// of Claude laid out, the tool calls between them in one line that opens, and a field to write (Write.tsx). The terminal
+// stays under it, as large as it was (its size is the one of tmux), and is one click away: there you answer the
+// questions with choices, and use the menus of Claude Code.
 
 /** How often it is asked whether there is more, while Claude works and while it does not: the daemon only looks at a size. */
 const WORKING_MS = 1_500;
@@ -116,7 +119,18 @@ const Item = memo(function Item({ item }: { item: ConversationItem }) {
   }
 });
 
-export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { agent: Agent; store: Store; focusKey: number; ended: boolean; onUse: () => void; onTerminal: () => void }) {
+interface Props {
+  agent: Agent;
+  store: Store;
+  focusKey: number;
+  ended: boolean;
+  onUse: () => void;
+  onAsk: (ask: Ask) => void;
+  onAttach?: (files: File[]) => void;
+  onTerminal: () => void;
+}
+
+export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach, onTerminal }: Props) {
   const view = store.state.conversations.get(agent.id);
   const body = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -128,12 +142,17 @@ export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { 
   useEffect(() => onTerminalFontSize(setSize), []);
   const busy = agent.state === 'working' || agent.state === 'compacting' || agent.state === 'starting';
 
+  const writable = !ended && agent.control.kind === 'tmux';
+  const pending = pendingMessages(agent, view);
+  // How the messages written here are going: each step may be in the conversation already.
+  const going = pending.map((message) => `${message.command?.id ?? ''} ${message.note}`).join('\n');
+
   // At each event of the session, and every so often: the last words of an answer come with no event after them.
   useEffect(() => {
     store.readConversation(agent.id);
     const soon = setTimeout(() => store.readConversation(agent.id), SOON_MS);
     return () => clearTimeout(soon);
-  }, [agent.id, agent.state, agent.lastEvent.at]);
+  }, [agent.id, agent.state, agent.lastEvent.at, going]);
   useEffect(() => {
     if (ended) return;
     const timer = setInterval(() => !document.hidden && store.readConversation(agent.id), busy ? WORKING_MS : RESTING_MS);
@@ -148,10 +167,10 @@ export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { 
       before.current = undefined;
     } else if (atBottom.current) element.scrollTop = element.scrollHeight;
     else setBehind(true);
-  }, [view]);
-  // The pane you chose has the keyboard: the arrows scroll it.
+  }, [view, going]);
+  // The pane you chose has the keyboard: the field, or with none the conversation, which the arrows scroll.
   useEffect(() => {
-    if (focusKey >= 0) body.current?.focus({ preventScroll: true });
+    if (focusKey >= 0 && !writable) body.current?.focus({ preventScroll: true });
   }, [focusKey]);
 
   const toEnd = (): void => {
@@ -192,6 +211,7 @@ export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { 
           {view?.note && <p class="files-note">{view.note}</p>}
           {view && !view.note && view.items.length === 0 && <p class="files-note">Nothing said yet.</p>}
           {view?.items.map((item, index) => <Item key={`${view.key} ${index}`} item={item} />)}
+          <Pending agent={agent} store={store} messages={pending} onTerminal={onTerminal} />
         </div>
       </div>
       {behind && (
@@ -203,14 +223,30 @@ export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { 
         {agent.permission && !ended ? (
           <PermissionPrompt agent={agent} store={store} />
         ) : (
-          <>
-            <span class="read-now" role="status">
-              {ended ? 'Session ended' : asks ? 'Claude is waiting for you: answer in the terminal' : busy ? activity(agent) || 'Working…' : 'At rest'}
-            </span>
-            <button type="button" class={`read-button${asks ? ' now' : ''}`} onClick={onTerminal}>
-              {ended ? 'the terminal' : 'write in the terminal'}
-            </button>
-          </>
+          (busy || asks || !writable) && (
+            <div class="read-status">
+              <span class="read-now" role="status">
+                {ended ? 'Session ended' : asks ? 'Claude is waiting for you: answer in the terminal' : busy ? activity(agent) || 'Working…' : 'At rest'}
+              </span>
+              {(asks || !writable) && (
+                <button type="button" class={`read-button${asks ? ' now' : ''}`} onClick={onTerminal}>
+                  {asks ? 'answer in the terminal' : 'the terminal'}
+                </button>
+              )}
+            </div>
+          )
+        )}
+        {writable && (
+          <Write
+            agent={agent}
+            store={store}
+            focusKey={focusKey}
+            onAsk={onAsk}
+            onAttach={onAttach}
+            onTerminal={onTerminal}
+            onSent={toEnd}
+            onPage={(direction) => body.current?.scrollBy({ top: direction * body.current.clientHeight * 0.9 })}
+          />
         )}
       </footer>
     </div>

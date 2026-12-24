@@ -25,6 +25,8 @@ export const label = (command: QueuedCommand): string =>
         ? `/compact ${clip(command.arg.replace(/^Focus on: /, ''), 32)}`
         : command.kind === 'request'
         ? `request #${command.request?.n ?? '?'}`
+        : command.live
+          ? `message “${clip((command.arg ?? '').split('\n')[0] ?? '', 28)}”`
         : command.kind === 'ask'
           ? `question “${clip((command.arg ?? '').split('\n')[0] ?? '', 28)}”`
           : command.kind === 'free'
@@ -61,7 +63,7 @@ export function commandLine(command: QueuedCommand): string {
           : command.kind === 'request'
             ? `✓ request #${command.request?.n ?? '?'} delivered`
             : command.kind === 'ask'
-              ? '✓ question delivered'
+              ? `✓ ${command.live ? 'message' : 'question'} delivered`
             : command.kind === 'free'
               ? `✓ told ${freeWhat(command)}`
             : command.kind === 'compact'

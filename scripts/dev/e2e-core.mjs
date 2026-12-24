@@ -324,6 +324,16 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     check('its conversation can be read: what you wrote, the answers, the work', Boolean(readable), JSON.stringify(talk ?? 'no answer').slice(0, 600));
     const nothing = await conversation({ key: talk?.key, version: talk?.version });
     check('and then only what is new', nothing?.items.length === 0 && nothing.total === talk?.total, JSON.stringify(nothing ?? 'no answer').slice(0, 300));
+    // Written in the compressed view: at rest, on two lines; then while Claude works, where it waits for the next step.
+    const say = async (agentId, text) => {
+      const from = Date.now();
+      t.send({ type: 'say', agentId, text });
+      return until(() => t.agents.get(agentId)?.commands?.find((command) => command.live && command.arg === text && command.createdAt >= from - 1000 && ['confermato', 'fallito', 'non-confermato'].includes(command.status)), 20_000);
+    };
+    const typed = await say(a, 'typed in the view\non two lines');
+    const whole = await until(() => api.prompts.some((text) => /typed in the view\r?\n\s*on two lines/.test(text) && !text.includes('pasted_content')), 15_000);
+    check('a message of the compressed view reaches Claude, as your own words', typed?.status === 'confermato' && Boolean(whole), JSON.stringify({ typed: typed ?? t.agents.get(a)?.commands, prompts: api.prompts.slice(-2) }).slice(0, 700));
+    await until(() => t.state(a) === 'idle', 15_000);
     // Then a no from the box, in a session of its own (the screen of this one is looked at again after the daemon comes
     // back): nothing is written, the turn stops there, the box says so, and the next prompt is a turn as any other.
     // (Claude Code tells the model its own words for a tool refused, not those of the hook: DENIED.)
@@ -337,6 +347,21 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     check('and the box says it', /^Denied/.test(t.agents.get(n)?.permissionOutcome?.text ?? ''), JSON.stringify(t.agents.get(n)?.permissionOutcome));
     t.send({ type: 'ask', agentId: n, text: 'and now?' });
     check('the next prompt is a turn as any other', Boolean(await until(() => api.prompts.some((text) => text.includes('and now?')), 45_000)) && Boolean(await until(() => t.state(n) === 'idle', 20_000)), JSON.stringify(api.prompts.slice(-1)));
+    // Written while Claude works: it waits in Claude Code, and goes with the next step.
+    const page = slashes(join(project, 'page.md'));
+    writeFileSync(page, 'a page\n');
+    await say(n, `READ "${page}" HOLD "view" READ "${page}"`);
+    const held = await until(() => api.holding('view') === 1, 30_000);
+    const meanwhile = await say(n, 'and one more thing');
+    const from = t.messages.length;
+    const waits = await until(async () => {
+      t.send({ type: 'conversation', agentId: n });
+      await sleep(300);
+      return t.messages.slice(from).some((message) => message.type === 'conversation' && message.agentId === n && message.queued?.includes('and one more thing'));
+    }, 10_000);
+    check('a message written while Claude works waits in Claude Code', Boolean(held && waits) && meanwhile?.status === 'confermato', JSON.stringify({ held, waits, meanwhile: meanwhile ?? t.agents.get(n)?.commands, state: t.state(n) }).slice(0, 700));
+    api.release('view');
+    check('and Claude reads it at its next step', Boolean(await until(() => api.seen('and one more thing'), 20_000)) && Boolean(await until(() => t.state(n) === 'idle', 20_000)), t.state(n));
     if (api.seen(DENIED)) console.log('     Claude Code gives the model the words of the hook for a tool refused now');
     return term;
   };

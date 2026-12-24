@@ -20,8 +20,15 @@ const DRAWING = /^[─│┌┐└┘├┤┬┴┼╭╮╯╰\s]*$/;
 
 const plain = (line: string): string => line.replace(SGR, '').replace(/\s+$/, '');
 
+/**
+ * The first letter of a dim text with the cursor on it: drawn inverse, not dim, right before the rest ("Press up to edit
+ * queued messages", seen with 2.1.358 when a message waits for the next step of Claude). It is of the hint.
+ */
+const CURSOR_ON_DIM = /\u001b\[7m(?:\u001b\[[0-9;]*m)*[^\u001b](?=\u001b\[(?:0;)?2m)/g;
+
 /** The text of a line without its dim parts. */
-function bright(line: string): string {
+function bright(source: string): string {
+  const line = source.replace(CURSOR_ON_DIM, '');
   let dim = false;
   let out = '';
   let last = 0;

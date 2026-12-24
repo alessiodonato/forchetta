@@ -402,6 +402,9 @@ export type CommandStatus =
   | 'fallito'
   | 'annullato';
 
+/** The longest text typed into a session, in characters: past it, it belongs in a file. */
+export const MESSAGE_MAX = 20_000;
+
 /** A command sent from the box. */
 export interface QueuedCommand {
   id: string;
@@ -430,6 +433,11 @@ export interface QueuedCommand {
   refusals?: number;
   /** /exit of a session moved to another folder (daemon/moves.ts): the folder of the session that took its place. */
   movedTo?: string;
+  /**
+   * A message written in the compressed view of a pane: it goes as you would type it in the terminal, so also while
+   * Claude is at work (Claude Code keeps it, and gives it to Claude in the same turn).
+   */
+  live?: boolean;
   /** That /exit goes also with work of the session under way: you said so when you moved it. */
   evenWithWork?: boolean;
 }

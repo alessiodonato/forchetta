@@ -238,12 +238,13 @@ export class DemoDaemon {
         const claude = this.claudes.get(agentId);
         if (!claude) return noConversation('Nothing to read yet: the conversation shows here from its first message.');
         const items = claude.conversation();
-        const now = JSON.stringify(items);
+        const queued = claude.queued();
+        const now = JSON.stringify([items, queued]);
         const had = this.conversations.get(agentId);
         const version = had ? had.version + (had.text === now ? 0 : 1) : 1;
         this.conversations.set(agentId, { text: now, version });
         const same = known.key === claude.sessionId && known.version === version;
-        return { key: claude.sessionId, version, since: same ? version : 0, total: items.length, items: same ? [] : items.map((item, index) => [index, item]) };
+        return { key: claude.sessionId, version, since: same ? version : 0, total: items.length, items: same ? [] : items.map((item, index) => [index, item]), queued };
       },
       onSubagent: async (agentId, key) => {
         const thread = this.threads.get(`${agentId}:${key}`);
@@ -339,6 +340,10 @@ export class DemoDaemon {
       onSelection: async (agentId, phase) => (phase === 'end' ? (window.forchettaDebug?.terminals.get(agentId) as { getSelection?: () => string } | undefined)?.getSelection?.() || undefined : undefined),
       onAsk: (agentId, text, fromSelection) => {
         const result = this.commander.enqueueAsk(agentId, text, fromSelection);
+        return result.ok ? { ok: true } : { ok: false, error: result.error };
+      },
+      onSay: (agentId, text) => {
+        const result = this.commander.enqueueAsk(agentId, text, false, true);
         return result.ok ? { ok: true } : { ok: false, error: result.error };
       },
       onInsert: (agentId, text) => this.commander.insert(agentId, text),

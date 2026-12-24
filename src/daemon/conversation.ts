@@ -48,7 +48,7 @@ export function userItem(value: string, at?: number): ConversationItem | undefin
   // The words Claude Code puts around what you pasted, and what it adds for Claude.
   const text = value
     .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
-    .replace(/<\/?pasted[_-]?[a-z]*(?:\s[^>]*)?>/g, '')
+    .replace(/\n*<\/?pasted[_-]?[a-z]*(?:\s[^>]*)?>\n?/g, '\n')
     .trim();
   return text ? { kind: 'you', text: long(text), at } : undefined;
 }
@@ -73,6 +73,8 @@ export class ConversationParser {
   readonly items: ConversationItem[] = [];
   private readonly changed: number[] = [];
   version = 1;
+  /** What waits for Claude to read it, as Claude Code keeps it; '' for what is not shown (a notification). */
+  private readonly waiting: string[] = [];
   /** The tool calls still without a result, by id: their item, and their step in it. */
   private readonly calls = new Map<string, { item: ConversationItem; step?: number }>();
   /** How many items there were after each line: where a conversation taken back with /rewind goes on from. */
@@ -82,6 +84,23 @@ export class ConversationParser {
 
   get messages(): number {
     return this.items.filter((item) => item.kind === 'you').length;
+  }
+
+  /** Your messages Claude did not read yet. */
+  get queued(): string[] {
+    return this.waiting.filter((text) => text !== '');
+  }
+
+  private queue(entry: Fields): void {
+    const text = typeof entry.content === 'string' ? entry.content : '';
+    const item = text ? userItem(text) : undefined;
+    const shown = item?.kind === 'you' ? item.text : '';
+    if (entry.operation === 'enqueue') this.waiting.push(shown);
+    else if (entry.operation === 'dequeue') this.waiting.shift();
+    else if (entry.operation === 'remove') {
+      const at = this.waiting.indexOf(shown);
+      if (at >= 0) this.waiting.splice(at, 1);
+    } else this.waiting.length = 0;
   }
 
   private touch(item: ConversationItem): void {
@@ -108,6 +127,7 @@ export class ConversationParser {
     } catch {
       return;
     }
+    if (entry.type === 'queue-operation') return this.queue(entry);
     if (entry.isSidechain !== true) this.entry(entry);
     if (typeof entry.uuid === 'string') this.after.set(entry.uuid, this.items.length);
   }
@@ -212,6 +232,7 @@ export class ConversationParser {
 const NEWLINE = 0x0a;
 /** On every line of a conversation, and not on those Claude Code writes for itself (titles, requests to the API). */
 const UUID = Buffer.from('"uuid"');
+const QUEUE = Buffer.from('"queue-operation"');
 
 /** One transcript, read from its end and then as it grows. */
 class Transcript {
@@ -254,14 +275,15 @@ class Transcript {
     else if (size > this.end) {
       const { version, items } = this.parser;
       const total = items.length;
+      const queued = this.parser.queued.join('\0');
       this.parser.version += 1;
       await this.readTo(size);
       // Only lines that are not of the conversation: for the page nothing changed, and it draws nothing.
-      if (items.length === total && this.parser.since(version).length === 0) this.parser.version = version;
+      if (items.length === total && this.parser.since(version).length === 0 && this.parser.queued.join('\0') === queued) this.parser.version = version;
     }
     const whole = known.key !== this.key || known.version === undefined || known.version > this.parser.version;
     const since = whole ? 0 : known.version!;
-    return { key: this.key, version: this.parser.version, since, total: this.parser.items.length, items: this.parser.since(since), ...(this.start > 0 && this.window < WINDOW_MAX ? { earlier: true } : {}) };
+    return { key: this.key, version: this.parser.version, since, total: this.parser.items.length, items: this.parser.since(since), ...(this.parser.queued.length > 0 ? { queued: this.parser.queued } : {}), ...(this.start > 0 && this.window < WINDOW_MAX ? { earlier: true } : {}) };
   }
 
   private get key(): string {
@@ -298,7 +320,7 @@ class Transcript {
           const line = data.subarray(from, to);
           from = to + 1;
           if (skip) skip = false;
-          else if (line.includes(UUID)) this.parser.line(line.toString('utf8'));
+          else if (line.includes(UUID) || line.includes(QUEUE)) this.parser.line(line.toString('utf8'));
         }
         rest = data.subarray(from);
         this.end = at - rest.length;

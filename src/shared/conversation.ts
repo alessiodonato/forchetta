@@ -34,6 +34,8 @@ export interface ConversationUpdate {
   since: number;
   total: number;
   items: [number, ConversationItem][];
+  /** What you wrote while Claude was at work, and it did not read yet. */
+  queued?: string[];
   /** There is more before the first one, not read. */
   earlier?: boolean;
   /** Why there is nothing to read. */
@@ -48,6 +50,7 @@ export interface ConversationView {
   key: string;
   version: number;
   items: readonly ConversationItem[];
+  queued: readonly string[];
   earlier: boolean;
   note?: string;
 }
@@ -59,10 +62,10 @@ export interface ConversationView {
 export function withUpdate(view: ConversationView | undefined, update: ConversationUpdate): ConversationView | undefined {
   const whole = update.since === 0;
   if (!whole && (!view || view.key !== update.key || view.version < update.since)) return undefined;
-  if (view && !whole && update.items.length === 0 && update.version === view.version && update.total === view.items.length && Boolean(update.earlier) === view.earlier && update.note === view.note) return view;
+  if (view && !whole && update.items.length === 0 && update.version === view.version && update.total === view.items.length && Boolean(update.earlier) === view.earlier && update.note === view.note && (update.queued ?? []).join('\0') === view.queued.join('\0')) return view;
   const items = whole ? [] : view!.items.slice(0, update.total);
   for (const [index, item] of update.items) items[index] = item;
-  return { key: update.key, version: update.version, items, earlier: Boolean(update.earlier), ...(update.note ? { note: update.note } : {}) };
+  return { key: update.key, version: update.version, items, queued: update.queued ?? [], earlier: Boolean(update.earlier), ...(update.note ? { note: update.note } : {}) };
 }
 
 const many = (count: number, one: string, more = `${one}s`): string => `${count} ${count === 1 ? one : more}`;

@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { SessionFile } from '../src/daemon/claude-agents.ts';
-import { Commander, type ResetNotes } from '../src/daemon/commands.ts';
+import { Commander, type ResetNotes, showsMessage } from '../src/daemon/commands.ts';
 import { Registry } from '../src/daemon/registry.ts';
 import type { HookPayload } from '../src/daemon/state.ts';
 import type { TmuxCommand, TmuxResult } from '../src/shared/tmux.ts';
@@ -980,5 +980,148 @@ describe('/restart, on the Claude Code installed', () => {
   it('is not a command of the page', () => {
     restartSetup();
     expect(commander.enqueue(A, 'restart')).toEqual({ ok: false, error: 'unknown command: restart' });
+  });
+});
+
+describe('a message written in the compressed view', () => {
+  /** An input box that takes what is typed piece by piece, as the one of Claude Code. */
+  const append = (): void => {
+    const run = tmux.run.bind(tmux);
+    tmux.run = async (command, args) => {
+      const pane = tmux.panes.get(args[args.indexOf('-t') + 1] ?? '');
+      if (command === 'display-message' && args.at(-1) === '#{pane_width}') return { code: 0, stdout: '100\n', stderr: '' };
+      if (command !== 'send-keys' || !args.includes('-H') || !pane) return run(command, args);
+      const text = Buffer.from(args.slice(args.indexOf('-H') + 1).join(''), 'hex').toString('utf8');
+      tmux.typed.push({ pane: args[args.indexOf('-t') + 1]!, text });
+      pane.input = `${pane.input ?? ''}${text.replaceAll('\x1b\r', '\n')}`;
+      // With a dialog open, what is typed is not in the box.
+      if (pane.screen.includes('❯ 1. Yes')) dialogKeys.push(text);
+      else pane.screen = draw(pane.input);
+      return { code: 0, stdout: '', stderr: '' };
+    };
+  };
+  const dialogKeys: string[] = [];
+  const DIALOG = ['Do you want to proceed?', '❯ 1. Yes', '  2. No'].join('\n');
+  const start = (state: 'idle' | 'working' | 'waiting' = 'working') => {
+    setup();
+    append();
+    dialogKeys.length = 0;
+    const agent = registry.agents.get(A)!;
+    agent.state = state;
+    return agent;
+  };
+
+  it('goes also while Claude works, and is confirmed when the box is empty again', async () => {
+    const agent = start();
+    expect(commander.enqueueAsk(A, 'also the docs', false, true).ok).toBe(true);
+    await settle();
+    expect(tmux.typed.map((one) => one.text).join('')).toBe('also the docs');
+    expect(tmux.enters).toEqual(['%1']);
+    expect(agent.commands).toMatchObject([{ live: true, status: 'confermato', reason: 'delivered' }]);
+    // A question about a selection waits for the end of the turn, as before.
+    commander.enqueueAsk(A, 'and this?', true);
+    await settle();
+    expect(status(A)).toBe('in-coda');
+  });
+
+  it('is typed in pieces, with its lines as Shift+Enter: none is a paste', async () => {
+    start('idle');
+    const text = `${'word '.repeat(150)}end\nsecond line`;
+    commander.enqueueAsk(A, text, false, true);
+    await settle();
+    expect(tmux.typed.length).toBeGreaterThan(2);
+    expect(Math.max(...tmux.typed.map((one) => one.text.length))).toBeLessThanOrEqual(310);
+    expect(tmux.typed.map((one) => one.text).join('')).toBe(text.replaceAll('\n', '\x1b\r'));
+    expect(tmux.pasted).toEqual([]);
+    expect(tmux.enters).toEqual(['%1']);
+  });
+
+  it('too tall for the screen, it is pasted after its first piece', async () => {
+    start('idle');
+    const text = Array.from({ length: 90 }, (_, index) => `line ${index} of the text`).join('\n');
+    commander.enqueueAsk(A, text, false, true);
+    await settle();
+    expect(tmux.typed).toHaveLength(1);
+    expect(tmux.typed[0]!.text.replaceAll('\x1b\r', '\n') + tmux.pasted[0]!.text).toBe(text);
+    expect(tmux.enters).toEqual(['%1']);
+  });
+
+  it('never types into a dialog: it waits for the answer, and says so', async () => {
+    const agent = start('waiting');
+    tmux.panes.get('%1')!.screen = DIALOG;
+    commander.enqueueAsk(A, '1 is not an answer', false, true);
+    expect(agent.commands![0]).toMatchObject({ status: 'in-coda', reason: 'Claude waits for your answer' });
+    commander.tick();
+    await settle();
+    expect(tmux.typed).toEqual([]);
+    // Answered: at work again, and the box is back.
+    tmux.panes.get('%1')!.screen = box('');
+    agent.state = 'working';
+    commander.tick();
+    await settle();
+    expect(status(A)).toBe('confermato');
+  });
+
+  it('looks again when a tool starts: its dialog may open a moment later', async () => {
+    const agent = start();
+    // The guard says a tool is about to start; its dialog is on screen only after a moment.
+    let slept = 0;
+    commander.stop();
+    commander = new Commander({
+      registry,
+      tmux,
+      log: () => {},
+      settleMs: 0,
+      tickMs: 60_000,
+      sleep: async (ms) => {
+        slept += ms;
+        if (slept >= 900) tmux.panes.get('%1')!.screen = DIALOG;
+      },
+    });
+    commander.toolComing(A, 'toolu_1');
+    commander.enqueueAsk(A, 'yes', false, true);
+    await settle();
+    expect(slept).toBeGreaterThanOrEqual(900);
+    expect(tmux.typed).toEqual([]);
+    expect(tmux.enters).toEqual([]);
+    expect(agent.commands![0]).toMatchObject({ status: 'bloccato' });
+  });
+
+  it('does not press Enter when a dialog came after it was typed, and sends it later without typing it again', async () => {
+    const agent = start();
+    const run = tmux.run.bind(tmux);
+    let captures = 0;
+    tmux.run = async (command, args) => {
+      // Empty; typed, and shown; then the dialog of a tool, right before Enter.
+      if (command === 'capture-pane' && ++captures === 3) tmux.panes.get('%1')!.screen = DIALOG;
+      return run(command, args);
+    };
+    commander.enqueueAsk(A, 'wait for it', false, true);
+    await settle();
+    expect(tmux.enters).toEqual([]);
+    expect(agent.commands![0]).toMatchObject({ status: 'bloccato' });
+    tmux.panes.get('%1')!.screen = box('wait for it');
+    commander.tick();
+    await settle();
+    expect(tmux.typed.map((one) => one.text)).toEqual(['wait for it']);
+    expect(tmux.enters).toEqual(['%1']);
+    expect(status(A)).toBe('confermato');
+    expect(dialogKeys).toEqual([]);
+  });
+
+  it('leaves a draft of the terminal as it is', async () => {
+    const agent = start();
+    tmux.panes.get('%1')!.screen = box('a draft of mine');
+    commander.enqueueAsk(A, 'hello', false, true);
+    await settle();
+    expect(tmux.typed).toEqual([]);
+    expect(agent.commands![0]).toMatchObject({ status: 'bloccato', reason: 'there is text in the prompt: it stays as it is' });
+  });
+
+  it('knows its text in the prompt also with stand-ins for a paste or an image', () => {
+    expect(showsMessage('look at [Image #1] please', 'look at /tmp/a b.png please')).toBe(true);
+    expect(showsMessage('first [Pasted text #2 +40 lines]', 'first\nand the rest')).toBe(true);
+    expect(showsMessage('other [Image #1]', 'look at /tmp/a.png')).toBe(false);
+    expect(showsMessage('look at', 'look at it')).toBe(false);
   });
 });

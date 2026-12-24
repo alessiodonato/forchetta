@@ -125,6 +125,8 @@ export type ServerMessage =
   | { type: 'subagent'; now: number; agentId: string; key: string; steps: SubagentStep[]; model?: string; skipped?: number; note?: string }
   /** What changed in the conversation of a session, for the compressed view of its pane. */
   | ({ type: 'conversation'; now: number; agentId: string } & ConversationUpdate)
+  /** A message of the compressed view was taken into the queue of its session, or why not. */
+  | { type: 'said'; now: number; agentId: string; ok: boolean; error?: string }
   /** A session waits for you, seems stuck or ended with an error: the app shows a notification of macOS. */
   | { type: 'notify'; now: number; agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto' | 'held' | 'moved'; title: string; body: string };
 
@@ -149,6 +151,8 @@ export type ClientMessage =
   | { type: 'selection'; agentId: string; phase: 'start' | 'end' }
   /** From the menu of a selection: a question to a session (ask), or text into its prompt, not sent (insert). */
   | { type: 'ask'; agentId: string; text: string; fromSelection?: boolean }
+  /** A message written in the compressed view of a pane: as typed in its terminal, also while Claude is at work. */
+  | { type: 'say'; agentId: string; text: string }
   | { type: 'insert'; agentId: string; text: string }
   | { type: 'savePrompts'; prompts: unknown }
   | { type: 'saveSettings'; settings: unknown }
@@ -241,6 +245,7 @@ export interface HubOptions {
   onSelection?: (agentId: string, phase: 'start' | 'end') => Promise<string | undefined>;
   /** A question from the menu of a selection. */
   onAsk?: (agentId: string, text: string, fromSelection: boolean) => { ok: boolean; error?: string };
+  onSay?: (agentId: string, text: string) => { ok: boolean; error?: string };
   /** Text into the prompt of a session, not sent. */
   onInsert?: (agentId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   /** The quick prompts, and saving them. */
@@ -646,6 +651,8 @@ export class Hub {
         } else if (message.type === 'ask' && typeof message.agentId === 'string' && typeof message.text === 'string' && this.options.onAsk) {
           const result = this.options.onAsk(message.agentId, message.text, message.fromSelection === true);
           this.send(ws, { type: 'selectionSent', now: Date.now(), agentId: message.agentId, action: 'ask', ...result });
+        } else if (message.type === 'say' && typeof message.agentId === 'string' && typeof message.text === 'string' && this.options.onSay) {
+          this.send(ws, { type: 'said', now: Date.now(), agentId: message.agentId, ...this.options.onSay(message.agentId, message.text) });
         } else if (message.type === 'insert' && typeof message.agentId === 'string' && typeof message.text === 'string' && this.options.onInsert) {
           const agentId = message.agentId;
           void this.options.onInsert(agentId, message.text).then(

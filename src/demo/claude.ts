@@ -241,6 +241,11 @@ export class FakeClaude {
     }
   }
 
+  /** What you wrote while it was at work, and it did not read yet. */
+  queued(): string[] {
+    return [...this.queue];
+  }
+
   /** The conversation for the compressed view: what is on its screen, as the real daemon reads it from a transcript. */
   conversation(): ConversationItem[] {
     const items: ConversationItem[] = [];
@@ -348,6 +353,12 @@ export class FakeClaude {
         data = data.slice(6);
         continue;
       }
+      // Shift+Enter, as the page and the daemon send it: a new line, and nothing leaves.
+      if (data.startsWith('\x1b\r') && this.screen === 'prompt') {
+        this.key('\n');
+        data = data.slice(2);
+        continue;
+      }
       const escape = /^\x1b(?:\[[0-9;?<]*[ -/]*[@-~]|O.)/.exec(data);
       if (escape) {
         this.key(escape[0]);
@@ -377,7 +388,7 @@ export class FakeClaude {
       }
       return;
     }
-    if (key === '\r' || key === '\n') this.submit();
+    if (key === '\r') this.submit();
     else if (key === '\x7f' || key === '\b') {
       const last = this.input.at(-1);
       if (!last) return;
@@ -386,7 +397,7 @@ export class FakeClaude {
     } else if (key === '\x03') this.input = [];
     else if (key === '\x1b') {
       if (this.running && this.busySince) this.interrupted = true;
-    } else if (key.length === 1 && (key >= ' ' || key === '\t')) {
+    } else if (key.length === 1 && (key >= ' ' || key === '\t' || key === '\n')) {
       const last = this.input.at(-1);
       if (last && !('paste' in last)) last.text += key;
       else this.input.push({ text: key });

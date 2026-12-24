@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from '../shared/fspath.ts';
 import { ensurePrivateDir, paths } from '../shared/paths.ts';
-import type { Agent, CommandKind, CommandStatus, QueuedCommand } from '../shared/agent.ts';
+import { type Agent, type CommandKind, type CommandStatus, MESSAGE_MAX, type QueuedCommand } from '../shared/agent.ts';
 import { workUnderWay } from '../shared/moves.ts';
 import type { TmuxCommand, TmuxResult } from '../shared/tmux.ts';
 import type { Registry } from './registry.ts';
@@ -41,6 +41,11 @@ import type { HookPayload } from './state.ts';
 // queue; Enter only when the menu under the box shows that /restart is the command of Claude Code, on a newer version;
 // and it is confirmed by the version in the file of the process, not by what is on screen. After it, no key at all:
 // Claude Code may open a question, with a choice already made.
+//
+// A message written in the compressed view of a pane (live) goes also while Claude is at work, as one typed in the
+// terminal: Claude Code keeps it and gives it to Claude in the turn. There a dialog can open at any moment, and a key
+// would answer it: before each key the box is looked at again, and once more if a tool of the session started in the
+// meantime (the guard and the hooks say it before its dialog opens). It is confirmed when the box is empty again.
 //
 // A request goes in two steps: its first line ("Request #3 from the user:") is typed, as words of the user, and
 // the rest is pasted after it with tmux paste-buffer -p (bracketed paste), so that its newlines stay newlines,
@@ -81,6 +86,8 @@ export interface CommanderOptions {
   onExit?: (agent: Agent, command: QueuedCommand) => void;
   /** The file of a claude process: its version, whether Remote Control is connected. */
   sessionFile?: (pid: number) => Promise<SessionFile | undefined>;
+  /** How long after a tool is about to start its dialog would be on screen. */
+  toolSettleMs?: number;
   /** How often a session that restarts is looked at. */
   restartLookMs?: number;
   /** How long the box is looked at again for a command typed that it does not show yet. */
@@ -97,7 +104,7 @@ const RESTARTED_LOOKS = 6;
 /** After /exit, when to look for the question of Claude Code about the worktree of the session. */
 const EXIT_LOOKS_MS = [1200, 2000, 3000];
 /** The longest request, as the first prompt of a new session. */
-export const MAX_REQUEST = 20_000;
+export const MAX_REQUEST = MESSAGE_MAX;
 /** A compaction that started may take minutes on a large context. */
 const COMPACTION_MS = 10 * 60_000;
 const MAX_QUESTION_BYTES = 1000;
@@ -113,6 +120,16 @@ const DRAW_TIMEOUT_MS = 15_000;
 const TYPED_WAIT_MS = 60_000;
 /** Sent again after a hook refused it: once. */
 const MAX_REFUSALS = 1;
+/** A message is typed in pieces of this size, with this pause between them; with more rows than this, it is pasted. */
+const PIECE_CHARS = 300;
+const PIECE_PAUSE_MS = 40;
+const TYPED_ROWS = 40;
+/** A new line in the prompt, as Shift+Enter in the terminal of the page. */
+const NEW_LINE = '\x1b\r';
+/** After a tool is about to start, its dialog is on screen within this. */
+const TOOL_SETTLE_MS = 1000;
+/** While a message is typed and a dialog opens: how many looks for the box to come back (a minute). */
+const DIALOG_LOOKS = 120;
 const SLOW_DRAW = 'typed into the prompt, which does not show it yet (a session idle for long is slow to draw): Enter goes when it does';
 const NOT_SHOWN = 'the prompt does not show the command as typed: Enter not pressed, check the terminal';
 const WAITING: CommandStatus[] = ['in-coda', 'bloccato'];
@@ -126,12 +143,14 @@ export const commandText = (command: Pick<QueuedCommand, 'kind' | 'arg'>): strin
   command.kind === 'btw' ? `/btw ${command.arg ?? ''}` : isText(command) ? (command.arg ?? '') : command.kind === 'compact' && command.arg ? `/compact ${command.arg}` : `/${command.kind}`;
 
 /** How the log calls it: a request by its number, not by its text. */
-const commandLabel = (command: Pick<QueuedCommand, 'kind' | 'arg' | 'request'>): string =>
+const commandLabel = (command: Pick<QueuedCommand, 'kind' | 'arg' | 'request' | 'live'>): string =>
   command.kind === 'request'
     ? `request #${command.request?.n ?? '?'}`
-    : command.kind === 'ask' || command.kind === 'free'
-      ? `${command.kind === 'ask' ? 'question' : 'notice'} "${requestParts(command.arg ?? '').head.slice(0, 40)}"`
-      : commandText(command);
+    : command.live
+      ? `message (${(command.arg ?? '').length} characters)`
+      : command.kind === 'ask' || command.kind === 'free'
+        ? `${command.kind === 'ask' ? 'question' : 'notice'} "${requestParts(command.arg ?? '').head.slice(0, 40)}"`
+        : commandText(command);
 
 /** What the prompt shows of a paste too long to show: "[Pasted text #1 +32 lines]". */
 const PASTED = /^\[Pasted text #\d+(?: \+\d+ lines?)?\]$/;
@@ -148,6 +167,37 @@ function showsRequest(typed: string, text: string): boolean {
   const { head } = requestParts(text);
   const flat = typed.replace(/\s+/g, ' ').trim();
   return flat.startsWith(head) && PASTED.test(flat.slice(head.length).trim());
+}
+
+/** What the prompt shows in place of a long paste, or of the path of an image. */
+const STAND_IN = /\[(?:Pasted text|Image) #\d+(?: \+\d+ lines?)?\]/;
+
+/** Whether the prompt shows a message: its text, but for the parts a stand-in takes the place of. The box was empty before. */
+export function showsMessage(typed: string, text: string): boolean {
+  const all = text.replace(/\s+/g, '');
+  const parts = typed.split(STAND_IN).map((part) => part.replace(/\s+/g, ''));
+  if (parts.length === 1) return parts[0] === all;
+  let at = 0;
+  for (const [index, part] of parts.entries()) {
+    const found = index === 0 ? (all.startsWith(part) ? 0 : -1) : index === parts.length - 1 ? (all.endsWith(part) && all.length - part.length >= at ? all.length - part.length : -1) : all.indexOf(part, at);
+    if (found < 0) return false;
+    at = found + part.length;
+  }
+  return true;
+}
+
+/** A message in the pieces it is typed in: some hundreds of characters each, never half of one. */
+export function typingPieces(text: string): string[] {
+  const pieces: string[] = [];
+  let piece = '';
+  for (const char of text) {
+    if (piece.length >= PIECE_CHARS) {
+      pieces.push(piece);
+      piece = '';
+    }
+    piece += char;
+  }
+  return [...pieces, piece];
 }
 
 /** Each byte as two hex digits: `send-keys -H` types them as they are, with nothing for tmux to interpret. */
@@ -185,11 +235,19 @@ function waitReason(agent: Agent): string {
   }
 }
 
+/** Whether a command can go now: at rest; a message of yours also at work, or after an error (it is how you go on). */
+const ready = (agent: Agent, command: QueuedCommand): boolean => agent.state === 'idle' || (command.live === true && (agent.state === 'working' || agent.state === 'error'));
+
+/** After Enter, when to look whether a message went: the box is empty again. */
+const WENT_LOOKS_MS = [700, 1000, 2000, 3000];
+
 export class Commander {
   private readonly inflight = new Map<string, { command: QueuedCommand; deadline: number }>();
   private readonly dispatching = new Set<string>();
   /** The refused prompt each command took out of the input box, by command id: it goes back after the command. */
   private readonly putBacks = new Map<string, string>();
+  /** The tools of each session that were about to start: how many so far, and when, for those not over yet. A dialog can open after one. */
+  private readonly tools = new Map<string, { count: number; starting: Map<string, number> }>();
   private readonly timer: ReturnType<typeof setInterval>;
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
@@ -322,19 +380,22 @@ export class Commander {
 
   /**
    * A question about a selection, from the menu of a pane: it goes as your request, like one of a team. Asked about a
-   * selection in this same session, the drag that made it is not taken for typing (fromSelection).
+   * selection in this same session, the drag that made it is not taken for typing (fromSelection). Or a message written
+   * in the compressed view (live): the last keys in the terminal were before it, and it does not wait for them.
    */
-  enqueueAsk(agentId: string, text: string, fromSelection = false): EnqueueResult {
+  enqueueAsk(agentId: string, text: string, fromSelection = false, live = false): EnqueueResult {
     const agent = this.options.registry.agents.get(agentId);
     if (!agent) return { ok: false, error: 'unknown session' };
     if (agent.control.kind !== 'tmux' || agent.state === 'ended') return { ok: false, error: 'the session is read only or ended' };
-    const clean = text.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
-    if (!clean) return { ok: false, error: 'the question is empty' };
-    if (clean.length > MAX_REQUEST) return { ok: false, error: `question too long (more than ${MAX_REQUEST} characters)` };
+    // A Tab typed would complete a name.
+    const clean = text.replace(/\r\n?/g, '\n').replace(/\t/g, live ? '  ' : '\t').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+    if (!clean) return { ok: false, error: `the ${live ? 'message' : 'question'} is empty` };
+    if (clean.length > MAX_REQUEST) return { ok: false, error: `${live ? 'message' : 'question'} too long (more than ${MAX_REQUEST} characters)` };
     const now = this.now();
-    const command: QueuedCommand = { id: randomUUID(), kind: 'ask', arg: clean, status: 'in-coda', createdAt: now, ...(fromSelection ? { afterSelection: now } : {}) };
+    const command: QueuedCommand = { id: randomUUID(), kind: 'ask', arg: clean, status: 'in-coda', createdAt: now, ...(fromSelection || live ? { afterSelection: now } : {}), ...(live ? { live } : {}) };
+    if (live && !ready(agent, command)) command.reason = waitReason(agent);
     agent.commands = [...(agent.commands ?? []), command];
-    this.options.log(`question queued for ${agent.team?.label ?? agent.project}`);
+    this.options.log(`${live ? commandLabel(command) : 'question'} queued for ${agent.team?.label ?? agent.project}`);
     this.prune(agent);
     this.options.registry.touch(agent);
     this.kick(agent.id);
@@ -440,12 +501,16 @@ export class Commander {
     const next = this.next(agent);
     if (!next) return;
     if (agent.state === 'idle') this.kick(agent.id, this.options.settleMs ?? 800);
+    // At work, a message goes at the rounds of tick(): this comes at every hook.
+    else if (ready(agent, next)) return;
     // The box says why the command waits: the reason follows the state of the session.
     else if (!this.dispatching.has(agent.id)) this.note(agent, next, 'in-coda', waitReason(agent));
   }
 
   /** The hooks that confirm a command. */
   hook(agent: Agent, payload: HookPayload): void {
+    if (payload.hook_event_name === 'PreToolUse') this.toolComing(agent.id, payload.tool_use_id);
+    else if (payload.hook_event_name === 'PostToolUse' || payload.hook_event_name === 'PostToolUseFailure') this.tools.get(agent.id)?.starting.delete(payload.tool_use_id ?? '');
     const flight = this.inflight.get(agent.id);
     if (!flight) {
       // Typed at an earlier round and sent from the terminal, by hand: delivered all the same.
@@ -469,6 +534,71 @@ export class Commander {
     } else if (isText(flight.command) && event === 'UserPromptSubmit' && (payload.prompt ?? '').trim().startsWith(requestParts(flight.command.arg ?? '').head)) {
       this.finish(agent, flight.command, 'confermato', 'delivered');
     }
+  }
+
+  /**
+   * A message typed as you would: in pieces, its newlines as Shift+Enter, so that Claude has it as your words. (A paste
+   * reaches it marked as pasted, and more than about 1000 characters at once are lost: seen with 2.1.358.) One too tall
+   * for the screen is pasted after its first piece. False when a dialog came and stayed.
+   */
+  private async typeMessage(agent: Agent, pane: string, text: string): Promise<boolean> {
+    const width = Number((await this.options.tmux.run('display-message', ['-p', '-t', pane, '#{pane_width}'])).stdout.trim()) || 80;
+    const rows = text.split('\n').reduce((sum, line) => sum + Math.max(1, Math.ceil(line.length / Math.max(20, width - 4))), 0);
+    const pieces = typingPieces(text);
+    const typed = rows <= TYPED_ROWS ? pieces : pieces.slice(0, 1);
+    const count = (): number => this.tools.get(agent.id)?.count ?? 0;
+    let seen = count();
+    for (const [index, piece] of typed.entries()) {
+      if (index > 0) {
+        await this.sleep(PIECE_PAUSE_MS);
+        // A tool started: its dialog may be open, and this would go into it. The rest waits for the box.
+        for (let look = 0; count() !== seen; look++) {
+          if (look >= DIALOG_LOOKS) return false;
+          const now = count();
+          if ((await this.boxNow(agent, pane)).found) seen = now;
+          else await this.sleep(DRAW_LOOK_MS);
+        }
+      }
+      await this.options.tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(piece.replaceAll('\n', NEW_LINE))]);
+    }
+    if (typed.length < pieces.length) await this.paste(pane, text.slice(pieces[0]!.length));
+    // After a name that opens the menu of the files, a space closes it: Enter would choose there.
+    else if (/(?:^|\s)@\S*$/.test(text)) await this.options.tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(' ')]);
+    return true;
+  }
+
+  /** A tool of the session is about to start: a dialog for its permission can come (also told by the guard). */
+  toolComing(agentId: string, toolUseId = ''): void {
+    const tools = this.tools.get(agentId) ?? { count: 0, starting: new Map<string, number>() };
+    // Told twice, by the guard and by its hook: the first time counts.
+    if (!tools.starting.has(toolUseId)) tools.starting.set(toolUseId, this.now());
+    tools.count += 1;
+    this.tools.set(agentId, tools);
+  }
+
+  /** How long until the dialog of a tool that just started would be on screen; 0 when none is starting. */
+  private toolSettles(agentId: string): number {
+    const settle = this.options.toolSettleMs ?? TOOL_SETTLE_MS;
+    const starting = this.tools.get(agentId)?.starting;
+    let wait = 0;
+    for (const [id, at] of starting ?? []) {
+      const left = at + settle - this.now();
+      if (left <= 0) starting!.delete(id);
+      else wait = Math.max(wait, left);
+    }
+    return wait;
+  }
+
+  /** The input box as it is now, with no tool about to start: the dialog of one may open a moment later. */
+  private async boxNow(agent: Agent, pane: string): Promise<ReturnType<typeof readPromptBox>> {
+    for (let look = 0; look < 6; look++) {
+      const wait = this.toolSettles(agent.id);
+      if (wait > 0) await this.sleep(wait);
+      const before = this.tools.get(agent.id)?.count;
+      const box = readPromptBox(await this.capture(pane, true));
+      if (this.tools.get(agent.id)?.count === before) return box;
+    }
+    return { found: false, typed: '' };
   }
 
   /**
@@ -509,7 +639,8 @@ export class Commander {
       else this.inflight.delete(agentId);
     }
     for (const agent of this.options.registry.agents.values()) {
-      if (agent.state === 'idle' && this.next(agent)) this.kick(agent.id);
+      const next = this.next(agent);
+      if (next && ready(agent, next)) this.kick(agent.id);
     }
   }
 
@@ -548,7 +679,8 @@ export class Commander {
       void this.putBack(agent.id, text).finally(() => this.kick(agent.id, this.options.settleMs ?? 800));
       return;
     }
-    if (agent.state === 'idle' && this.next(agent)) this.kick(agent.id, this.options.settleMs ?? 800);
+    const next = this.next(agent);
+    if (next && ready(agent, next)) this.kick(agent.id, this.options.settleMs ?? 800);
   }
 
   /** The prompt a hook refused, when the input box shows exactly it: a /clear or /compact may take it out. */
@@ -712,7 +844,7 @@ export class Commander {
     if (!agent) return;
     const command = this.next(agent);
     if (!command) return;
-    if (agent.state !== 'idle') return this.note(agent, command, 'in-coda', waitReason(agent));
+    if (!ready(agent, command)) return this.note(agent, command, 'in-coda', waitReason(agent));
     if (agent.control.kind !== 'tmux' || !agent.control.paneId || !agent.pid) return this.note(agent, command, 'in-coda', 'waiting to know the pane of the session');
     const pane = agent.control.paneId;
     const session = agent.control.session;
@@ -737,9 +869,9 @@ export class Commander {
         return this.note(agent, command, 'bloccato', 'the terminal is scrolled back (tmux copy mode): scroll to the end, or press q in it');
       }
       const text = commandText(command);
-      const shows = (box: ReturnType<typeof readPromptBox>): boolean => box.found && (isText(command) ? showsRequest(box.typed, text) : sameText(box.typed, text));
+      const shows = (box: ReturnType<typeof readPromptBox>): boolean => box.found && (command.live ? showsMessage(box.typed, text) : isText(command) ? showsRequest(box.typed, text) : sameText(box.typed, text));
       // The input box is on screen, and empty; or it shows the prompt a hook refused, which a /clear or /compact takes out.
-      const box = readPromptBox(await this.capture(pane, true));
+      const box = await this.boxNow(agent, pane);
       if (!box.found) return this.note(agent, command, 'bloccato', 'a dialog or the answer of /btw is open in the terminal: close it with Esc');
       // Typed at an earlier round, and shown only now; or put back by Claude Code after a hook refused it: Enter, with
       // nothing typed again.
@@ -753,7 +885,7 @@ export class Commander {
       const refused = box.typed && !already ? this.refusedIn(agent, command, box.typed) : undefined;
       if (box.typed && !already && refused === undefined) return this.note(agent, command, 'bloccato', 'there is text in the prompt: it stays as it is');
       // A state that changed while checking: the next round decides again.
-      if (agent.state !== 'idle') return this.note(agent, command, 'in-coda', waitReason(agent));
+      if (!ready(agent, command)) return this.note(agent, command, 'in-coda', waitReason(agent));
       let before: SessionFile | undefined;
       if (command.kind === 'restart') {
         // What the file says now, not at the last reading: the version, and what a restart would cut.
@@ -787,9 +919,13 @@ export class Commander {
 
       if (!already) {
         if (isText(command)) {
-          const { head, body } = requestParts(text);
-          await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(head)]);
-          if (body) await this.paste(pane, `\n${body}`);
+          if (command.live) {
+            if (!(await this.typeMessage(agent, pane, text))) return this.finish(agent, command, 'fallito', 'a dialog opened in the terminal while it was typed: a part of it is in its prompt');
+          } else {
+            const { head, body } = requestParts(text);
+            await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(head)]);
+            if (body) await this.paste(pane, `\n${body}`);
+          }
         } else await tmux.run('send-keys', ['-t', pane, '-H', ...hexBytes(text)]);
         const typedAt = this.now();
         await this.sleep(this.options.pasteSettleMs ?? 1000);
@@ -835,6 +971,11 @@ export class Commander {
           return this.finish(agent, command, 'fallito', out ? why : `${why}; "/restart" is still in its prompt`, known && out);
         }
       }
+      if (agent.state !== 'idle' && !shows(await this.boxNow(agent, pane))) {
+        // A dialog came over it, or the turn ended: Enter at the next round, if the box shows it.
+        command.typedAt ??= this.now();
+        return this.note(agent, command, 'bloccato', 'a dialog is open in the terminal: it goes after it');
+      }
       await tmux.run('send-keys', ['-t', pane, 'Enter']);
       command.status = 'inviato';
       command.reason = command.kind === 'restart' ? 'restarting' : undefined;
@@ -845,6 +986,18 @@ export class Commander {
       this.options.registry.touch(agent);
       this.changed(agent, command);
 
+      if (command.live) {
+        // At work no hook says that it was taken: the box is empty again.
+        for (const wait of WENT_LOOKS_MS) {
+          await this.sleep(wait);
+          if (this.inflight.get(agentId)?.command !== command) break;
+          const now = readPromptBox(await this.capture(pane, true));
+          if (now.found && !now.typed) {
+            this.finish(agent, command, 'confermato', 'delivered');
+            break;
+          }
+        }
+      }
       if (command.kind === 'exit') {
         // In a worktree with commits or changes, Claude Code asks whether to keep it: Enter only on "Keep worktree".
         for (const wait of EXIT_LOOKS_MS) {
