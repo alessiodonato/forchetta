@@ -31,7 +31,7 @@ export const SKILL_DOCTOR = '2.1.252';
  * scripts/ci/practices-drift.mjs reads the changelog after it: once the lines it found are read and the rules changed
  * where they must, this moves to the newest version read.
  */
-export const PRACTICES_CHECKED = '2.1.347';
+export const PRACTICES_CHECKED = '2.1.358';
 
 /** The rules, by their id: each says, in PRACTICE_WATCH, what in the changelog of Claude Code concerns it. */
 export const PRACTICE_IDS = ['claude-md-long', 'claude-md-missing', 'test-command', 'rules-at-launch', 'permission-no-effect', 'mode-no-effect', 'bypass', 'env-readable', 'local-in-git', 'mcp-secret', 'skill-description-long', 'agent-all-tools', 'tips'] as const;
