@@ -95,10 +95,30 @@ describe('the conversation in a transcript', () => {
     expect(userItem('look\n\n<pasted_content id="42aa">\n\nline 1\nline 2\n</pasted_content id="42aa">')).toMatchObject({ text: 'look\n\nline 1\nline 2' });
   });
 
-  it('counts the images of a message, also of one with no words', () => {
+  it('has the pictures of a message, also of one with no words', () => {
     const image = { type: 'image', source: {} };
-    expect(read(line('user', [image, { type: 'text', text: 'what is this?' }, { type: 'text', text: '[Image: source: /tmp/a.png]' }]))).toMatchObject([{ kind: 'you', text: 'what is this?', images: 1 }]);
-    expect(read(line('user', [image, image]))).toMatchObject([{ kind: 'you', text: '', images: 2 }]);
+    expect(read(line('user', [image, { type: 'text', text: 'what is this?' }, { type: 'text', text: '[Image: source: /tmp/a.png]' }]))).toMatchObject([{ kind: 'you', text: 'what is this?', pictures: ['0'] }]);
+    expect(read(line('user', [image, image]))).toMatchObject([{ kind: 'you', text: '', pictures: ['0', '1'] }]);
+    // Sent while Claude works, it is not a user line.
+    const queued = JSON.stringify({ type: 'attachment', uuid: 'q', timestamp: at, attachment: { type: 'queued_command', commandMode: 'prompt', prompt: [{ type: 'text', text: 'and this' }, image] } });
+    expect(read(queued)).toMatchObject([{ kind: 'you', text: 'and this', pictures: ['0'] }]);
+  });
+
+  it('has the pictures a tool gave back, and the files Claude sent you', () => {
+    const image = { type: 'image', source: {} };
+    const items = read(
+      calls('a', 'Read', { file_path: '/work/shop/home.png' }),
+      gave('a', [image]),
+      calls('b', 'mcp__browser__batch', {}),
+      gave('b', [{ type: 'text', text: 'two' }, image, image]),
+      calls('c', 'SendUserFile', { files: ['shots/new.png', '/tmp/notes.md'], caption: 'The new page' }),
+      gave('c', 'sent'),
+    );
+    expect(kinds(items)).toEqual(['work', 'shown']);
+    expect(items[0]).toMatchObject({ steps: [{ label: 'Read home.png', pictures: ['0'] }, { result: 'two', pictures: ['1', '2'] }] });
+    expect(items[1]).toMatchObject({ text: 'The new page', files: [{ name: 'new.png', picture: '3' }, { name: 'notes.md' }] });
+    // The page has ids, never a path.
+    expect(JSON.stringify(items[1])).not.toContain('shots');
   });
 
   it('shows the plan, and a question with what you chose', () => {
@@ -161,6 +181,30 @@ describe('reading it as it grows', () => {
     appendFileSync(file, `${JSON.stringify({ type: 'system', subtype: 'turn_duration', uuid: 'd' })}\n`);
     expect(withUpdate(view, await all.read('s', file, undefined, known()))).toBe(view);
     expect(withUpdate(view, await all.read('s', file, undefined, known()))).toBe(view);
+  });
+
+  it('gives a picture from its line, or from the file Claude sent, and nothing else', async () => {
+    const all = new Conversations();
+    const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from('of a file')]);
+    writeFileSync(join(folder, 'new.png'), png);
+    writeFileSync(join(folder, 'secret.png'), 'not a picture at all');
+    const image = (data: string, media_type = 'image/png') => ({ type: 'image', source: { type: 'base64', media_type, data } });
+    writeFileSync(file, `${you('è un inizio')}\n${line('user', [{ type: 'text', text: 'look' }, image('AAAA'), image('BBBB', 'image/jpeg')])}\n`);
+    const first = await all.read('s', file, folder);
+    expect(await all.picture('s', first.key, '0')).toBe('data:image/png;base64,AAAA');
+    expect(await all.picture('s', first.key, '1')).toBe('data:image/jpeg;base64,BBBB');
+    // Of lines added later, and of files.
+    const files = ['new.png', 'secret.png', 'gone.png'];
+    appendFileSync(file, `${calls('a', 'Read', { file_path: 'x.svg' })}\n${gave('a', [image('CCCC', 'image/svg+xml'), image('DDDD', 'image/webp')])}\n${calls('b', 'SendUserFile', { files })}\n`);
+    const second = await all.read('s', file, folder, { key: first.key, version: first.version });
+    expect(second.key).toBe(first.key);
+    expect(await all.picture('s', first.key, '2')).toBeUndefined();
+    expect(await all.picture('s', first.key, '3')).toBe('data:image/webp;base64,DDDD');
+    expect(await all.picture('s', first.key, '4')).toBe(`data:image/png;base64,${png.toString('base64')}`);
+    // Not a picture inside, not there, never named, of another reading, of another session.
+    for (const id of ['5', '6', '7', '-1', '../new.png', '0x1', '']) expect(await all.picture('s', first.key, id)).toBeUndefined();
+    expect(await all.picture('s', 'another', '0')).toBeUndefined();
+    expect(await all.picture('t', first.key, '0')).toBeUndefined();
   });
 
   it('waits for the end of a line written in two times', async () => {

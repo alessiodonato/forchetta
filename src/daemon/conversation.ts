@@ -1,5 +1,6 @@
-import { open, stat } from 'node:fs/promises';
+import { open, readFile, stat } from 'node:fs/promises';
 import type { ConversationItem, ConversationUpdate } from '../shared/conversation.ts';
+import { basename, isAbsolute, join } from '../shared/fspath.ts';
 import { clip, toolLabel } from './labels.ts';
 import { isReminder, noticeOf, resultText } from './subagents.ts';
 
@@ -21,6 +22,12 @@ const TEXT_MAX = 40_000;
 const RESULT_MAX = 300;
 /** In the key of each reading: a page that stays open while the daemon starts again does not take the new one for the old. */
 const BORN = Date.now().toString(36);
+/** The pictures a page can show; not SVG, which is a document. */
+const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const PICTURE_FILE = /\.(?:png|jpe?g|gif|webp)$/i;
+const PICTURE_MAX = 20 * 1024 * 1024;
+/** A line with pictures in it, at most: several screenshots of one call. */
+const PICTURE_LINE_MAX = 128 * 1024 * 1024;
 /** Conversations kept in memory: those of the panes on screen, and a few more. */
 const KEPT = 8;
 
@@ -53,6 +60,9 @@ export function userItem(value: string, at?: number): ConversationItem | undefin
   return text ? { kind: 'you', text: long(text), at } : undefined;
 }
 
+/** What Claude Code writes next to a picture, for Claude. */
+const IMAGE_NOTE = /^\s*\[Image[ :]/;
+
 /** The questions of an AskUserQuestion call. */
 function questions(input: unknown): string {
   const list = fieldsOf(input).questions;
@@ -68,6 +78,38 @@ function answers(result: unknown, content: unknown): string | undefined {
   return chosen.length > 0 ? clip(chosen.join(' · '), RESULT_MAX) : clip(resultText(content) ?? '', RESULT_MAX) || undefined;
 }
 
+/** Where a line is in its file. */
+interface Place {
+  at: number;
+  length: number;
+}
+
+/** Where a picture is: the nth of a line of the transcript, or a file Claude sent you. */
+type PicturePlace = (Place & { nth: number }) | { file: string };
+
+/** The pictures of a message, in order, those in the results of tools too. */
+function imagesOf(content: unknown): Fields[] {
+  return (Array.isArray(content) ? content : []).map(fieldsOf).flatMap((part) => (part.type === 'image' ? [part] : part.type === 'tool_result' ? imagesOf(part.content) : []));
+}
+
+/** What a line of the transcript says: of a message, or of one sent while Claude was at work. */
+const contentOf = (entry: Fields): unknown => fieldsOf(entry.message).content ?? fieldsOf(entry.attachment).prompt;
+
+/** The nth picture of a line, for the page: undefined when it is not one it can show. */
+export function pictureOfLine(line: string, nth: number): string | undefined {
+  const { type, media_type, data } = fieldsOf(imagesOf(contentOf(fieldsOf(JSON.parse(line))))[nth]?.source);
+  return type === 'base64' && typeof data === 'string' && typeof media_type === 'string' && PICTURE_TYPES.has(media_type) ? `data:${media_type};base64,${data}` : undefined;
+}
+
+/** What a file is from its first bytes, not from its name. */
+export function pictureType(data: Buffer): string | undefined {
+  if (data.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) return 'image/png';
+  if (data.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
+  if (data.subarray(0, 4).toString('latin1') === 'GIF8') return 'image/gif';
+  if (data.subarray(0, 4).toString('latin1') === 'RIFF' && data.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return undefined;
+}
+
 /** Puts the lines of a transcript together into the items to read, each with the version it last changed at. */
 export class ConversationParser {
   readonly items: ConversationItem[] = [];
@@ -77,6 +119,8 @@ export class ConversationParser {
   private readonly waiting: string[] = [];
   /** The tool calls still without a result, by id: their item, and their step in it. */
   private readonly calls = new Map<string, { item: ConversationItem; step?: number }>();
+  /** Where each picture is, by its id: the pictures stay in the file until the page asks for one. */
+  readonly pictures: PicturePlace[] = [];
   /** How many items there were after each line: where a conversation taken back with /rewind goes on from. */
   private readonly after = new Map<string, number>();
 
@@ -120,7 +164,11 @@ export class ConversationParser {
     return this.items.flatMap((item, index) => (this.changed[index]! > version ? [[index, item] as [number, ConversationItem]] : []));
   }
 
-  line(text: string): void {
+  private picture(place: PicturePlace): string {
+    return String(this.pictures.push(place) - 1);
+  }
+
+  line(text: string, place: Place = { at: 0, length: 0 }): void {
     let entry: Fields;
     try {
       entry = fieldsOf(JSON.parse(text));
@@ -128,15 +176,15 @@ export class ConversationParser {
       return;
     }
     if (entry.type === 'queue-operation') return this.queue(entry);
-    if (entry.isSidechain !== true) this.entry(entry);
+    if (entry.isSidechain !== true) this.entry(entry, place);
     if (typeof entry.uuid === 'string') this.after.set(entry.uuid, this.items.length);
   }
 
-  private entry(entry: Fields): void {
+  private entry(entry: Fields, place: Place): void {
     const time = typeof entry.timestamp === 'string' ? Date.parse(entry.timestamp) : NaN;
     const at = Number.isFinite(time) ? time : undefined;
     if (entry.type === 'assistant') return this.answer(entry, at);
-    if (entry.type === 'user') return this.user(entry, at);
+    if (entry.type === 'user') return this.user(entry, at, place);
     if (entry.type === 'system') {
       if (entry.subtype === 'compact_boundary') this.push({ kind: 'break', text: 'Conversation compacted', at });
       else if (entry.subtype === 'local_command' && typeof entry.content === 'string') this.push(userItem(entry.content, at));
@@ -146,7 +194,8 @@ export class ConversationParser {
     const attachment = fieldsOf(entry.attachment);
     if (entry.type === 'attachment' && attachment.type === 'queued_command' && attachment.commandMode === 'prompt' && attachment.isMeta !== true) {
       const texts = typeof attachment.prompt === 'string' ? [attachment.prompt] : this.texts(attachment.prompt);
-      for (const value of texts) this.push(userItem(value, at));
+      const items = texts.flatMap((value) => (IMAGE_NOTE.test(value) ? [] : (userItem(value, at) ?? [])));
+      for (const item of this.withPictures(items, imagesOf(attachment.prompt).map((_, nth) => this.picture({ ...place, nth })), at)) this.push(item);
     }
   }
 
@@ -154,15 +203,29 @@ export class ConversationParser {
     return (Array.isArray(content) ? content : []).map(fieldsOf).flatMap((part) => (part.type === 'text' && typeof part.text === 'string' ? [part.text] : []));
   }
 
-  private user(entry: Fields, at: number | undefined): void {
+  /** What you wrote, with the pictures you put in it. */
+  private withPictures(items: ConversationItem[], pictures: string[], at: number | undefined): ConversationItem[] {
+    if (pictures.length === 0) return items;
+    const mine = items.find((item) => item.kind === 'you');
+    if (mine?.kind !== 'you') return [...items, { kind: 'you', text: '', at, pictures }];
+    mine.pictures = pictures;
+    return items;
+  }
+
+  private user(entry: Fields, at: number | undefined, place: Place): void {
     const content = fieldsOf(entry.message).content;
     const parts = (Array.isArray(content) ? content : []).map(fieldsOf);
-    for (const part of parts) if (part.type === 'tool_result' && typeof part.tool_use_id === 'string') this.result(part.tool_use_id, part, entry.toolUseResult);
+    let nth = 0;
+    const mine: string[] = [];
+    for (const part of parts) {
+      const pictures = imagesOf([part]).map(() => this.picture({ ...place, nth: nth++ }));
+      if (part.type === 'tool_result' && typeof part.tool_use_id === 'string') this.result(part.tool_use_id, part, entry.toolUseResult, pictures);
+      else mine.push(...pictures);
+    }
     if (entry.isMeta === true || entry.isCompactSummary === true) return;
     const texts = typeof content === 'string' ? [content] : this.texts(content);
-    const said = texts.filter((value) => value.trim() && !/^\s*\[Image[ :]/.test(value));
-    const images = parts.filter((part) => part.type === 'image').length;
-    if (said.length === 0 && images === 0) return;
+    const said = texts.filter((value) => value.trim() && !IMAGE_NOTE.test(value));
+    if (said.length === 0 && mine.length === 0) return;
     if (fieldsOf(entry.origin).kind === 'peer') return this.push({ kind: 'notice', text: clip(`A message from another session: ${said.join(' ').replace(/<[^>]+>/g, ' ')}`, 300), at });
     // Taken back with /rewind: it goes on from an earlier line, and what came after it is no longer the conversation.
     const from = typeof entry.parentUuid === 'string' ? this.after.get(entry.parentUuid) : undefined;
@@ -170,16 +233,10 @@ export class ConversationParser {
       this.items.length = from;
       this.changed.length = from;
     }
-    const items = said.flatMap((value) => userItem(value, at) ?? []);
-    const mine = items.find((item) => item.kind === 'you');
-    if (images > 0) {
-      if (mine?.kind === 'you') mine.images = images;
-      else items.push({ kind: 'you', text: '', at, images });
-    }
-    for (const item of items) this.push(item);
+    for (const item of this.withPictures(said.flatMap((value) => userItem(value, at) ?? []), mine, at)) this.push(item);
   }
 
-  private result(id: string, part: Fields, details: unknown): void {
+  private result(id: string, part: Fields, details: unknown, pictures: string[]): void {
     const call = this.calls.get(id);
     if (!call) return;
     this.calls.delete(id);
@@ -192,6 +249,7 @@ export class ConversationParser {
       const result = resultText(part.content);
       if (result?.trim()) step.result = clip(withoutColors(result), RESULT_MAX);
       if (part.is_error === true) step.error = true;
+      if (pictures.length > 0) step.pictures = pictures;
     }
     this.touch(item);
   }
@@ -216,6 +274,12 @@ export class ConversationParser {
       this.push(item);
       if (id) this.calls.set(id, { item });
       return;
+    }
+    if (name === 'SendUserFile') {
+      const { files, caption } = fieldsOf(part.input);
+      const paths = (Array.isArray(files) ? files : []).filter((file): file is string => typeof file === 'string' && file !== '');
+      const shown = paths.map((path) => ({ name: basename(path), ...(PICTURE_FILE.test(path) ? { picture: this.picture({ file: isAbsolute(path) ? path : join(this.cwd ?? '', path) }) } : {}) }));
+      if (shown.length > 0) return this.push({ kind: 'shown', text: typeof caption === 'string' ? long(caption.trim()) : '', files: shown, at });
     }
     let work = this.items.at(-1);
     if (work?.kind !== 'work') {
@@ -286,6 +350,28 @@ class Transcript {
     return { key: this.key, version: this.parser.version, since, total: this.parser.items.length, items: this.parser.since(since), ...(this.parser.queued.length > 0 ? { queued: this.parser.queued } : {}), ...(this.start > 0 && this.window < WINDOW_MAX ? { earlier: true } : {}) };
   }
 
+  /** A picture of the conversation, for the page; undefined when it is not there any more. */
+  async picture(key: string, id: string): Promise<string | undefined> {
+    const place = key === this.key && /^\d{1,9}$/.test(id) ? this.parser.pictures[Number(id)] : undefined;
+    if (!place) return undefined;
+    if ('file' in place) {
+      const file = await stat(place.file);
+      if (!file.isFile() || file.size > PICTURE_MAX) return undefined;
+      const data = await readFile(place.file);
+      const type = pictureType(data);
+      return type ? `data:${type};base64,${data.toString('base64')}` : undefined;
+    }
+    if (place.length > PICTURE_LINE_MAX) return undefined;
+    const handle = await open(this.file, 'r');
+    try {
+      const line = Buffer.alloc(place.length);
+      const { bytesRead } = await handle.read(line, 0, line.length, place.at);
+      return bytesRead === line.length ? pictureOfLine(line.toString('utf8'), place.nth) : undefined;
+    } finally {
+      await handle.close();
+    }
+  }
+
   private get key(): string {
     return `${BORN}.${this.id}.${this.times}`;
   }
@@ -320,7 +406,7 @@ class Transcript {
           const line = data.subarray(from, to);
           from = to + 1;
           if (skip) skip = false;
-          else if (line.includes(UUID) || line.includes(QUEUE)) this.parser.line(line.toString('utf8'));
+          else if (line.includes(UUID) || line.includes(QUEUE)) this.parser.line(line.toString('utf8'), { at: at - data.length + from - line.length - 1, length: line.length });
         }
         rest = data.subarray(from);
         this.end = at - rest.length;
@@ -349,6 +435,15 @@ export class Conversations {
     };
     turn.then(done, done);
     return turn;
+  }
+
+  /** A picture of the conversation on screen, by the id its item gave. */
+  async picture(agentId: string, key: string, id: string): Promise<string | undefined> {
+    try {
+      return await this.open.get(agentId)?.picture(key, id);
+    } catch {
+      return undefined;
+    }
   }
 
   /** A session that is gone. */

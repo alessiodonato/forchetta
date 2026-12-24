@@ -16,6 +16,9 @@ const FREE = 'is free now';
 const DENIED = 'The user denied this request from Forchetta.';
 const TASK = 'Look at the shop and say in one line what it sells, for the scheduled task of the test.';
 
+/** A small green picture. */
+const DOT = 'iVBORw0KGgoAAAANSUhEUgAAAAoAAAAKCAYAAACNMs+9AAAAFUlEQVR42mNk+M9Qz0AEYBxVSF+FAAhKDveksOjmAAAAAElFTkSuQmCC';
+
 export const slashes = (path) => path.replaceAll('\\', '/');
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 export const plain = (text) => text.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '');
@@ -362,6 +365,22 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     check('a message written while Claude works waits in Claude Code', Boolean(held && waits) && meanwhile?.status === 'confermato', JSON.stringify({ held, waits, meanwhile: meanwhile ?? t.agents.get(n)?.commands, state: t.state(n) }).slice(0, 700));
     api.release('view');
     check('and Claude reads it at its next step', Boolean(await until(() => api.seen('and one more thing'), 20_000)) && Boolean(await until(() => t.state(n) === 'idle', 20_000)), t.state(n));
+    // A picture Claude reads: the transcript has it, and the page gets it from there.
+    const dot = slashes(join(project, 'dot.png'));
+    writeFileSync(dot, Buffer.from(DOT, 'base64'));
+    await say(n, `READ "${dot}"`);
+    let seen;
+    const pictured = await until(async () => {
+      const since = t.messages.length;
+      t.send({ type: 'conversation', agentId: n });
+      await sleep(300);
+      seen = t.messages.slice(since).find((message) => message.type === 'conversation' && message.agentId === n);
+      return seen?.items.flatMap(([, item]) => (item.kind === 'work' ? item.steps.flatMap((step) => step.pictures ?? []) : [])).at(-1);
+    }, 20_000);
+    t.send({ type: 'picture', agentId: n, key: seen?.key ?? '', id: pictured ?? '' });
+    const picture = await until(() => t.messages.find((message) => message.type === 'picture' && message.id === pictured), 10_000);
+    check('a picture Claude read is there to see', /^data:image\/(?:png|jpeg|webp);base64,/.test(picture?.data ?? ''), JSON.stringify({ pictured, picture }).slice(0, 300));
+    await until(() => t.state(n) === 'idle', 20_000);
     if (api.seen(DENIED)) console.log('     Claude Code gives the model the words of the hook for a tool refused now');
     return term;
   };

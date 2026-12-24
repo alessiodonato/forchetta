@@ -5919,6 +5919,130 @@ body.reordering * {
   list-style: none;
 }
 
+/* The pictures: small in the work and in what you wrote, larger when Claude sent them to you. */
+.read-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0 2px;
+}
+
+.read-you .read-pictures {
+  justify-content: flex-end;
+}
+
+.read-shown {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.read-picture {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 92px;
+  min-width: 60px;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: rgba(var(--tint), 0.05);
+  font: 11px/1.4 var(--ui);
+  color: var(--text-3);
+  cursor: zoom-in;
+}
+
+.read-picture:hover:not(:disabled) {
+  border-color: var(--claude);
+}
+
+
+.read-picture span {
+  display: block;
+  padding: 0 10px;
+}
+
+.read-picture img {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top left;
+}
+
+.read-pictures .read-picture {
+  width: 148px;
+}
+
+.read-pictures .read-picture img {
+  width: 100%;
+}
+
+.read-picture.large {
+  height: 320px;
+}
+
+/* Its height in full: from one in percent, WebKit does not get the width of the button. */
+.read-picture.large img {
+  height: 318px;
+  object-fit: scale-down;
+}
+
+.read-picture:disabled {
+  height: auto;
+  min-height: 34px;
+  cursor: default;
+}
+
+.picture-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.78);
+  cursor: zoom-out;
+}
+
+.picture-viewer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  max-width: 100%;
+  max-height: 100%;
+  outline: none;
+  font: 13px/1.5 var(--ui);
+  color: #f0eee6;
+}
+
+.picture-viewer img {
+  min-height: 0;
+  max-width: 100%;
+  max-height: calc(100vh - 100px);
+  object-fit: contain;
+  border-radius: 6px;
+}
+
+.picture-label {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+
 .read-notice {
   font: 11.5px/1.5 var(--mono);
   overflow-wrap: anywhere;

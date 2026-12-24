@@ -10,14 +10,24 @@ export interface ConversationStep {
   error?: boolean;
   /** The start of what it gave back. */
   result?: string;
+  /** The pictures it gave back (a picture read, a screenshot): their ids, for the page to ask for. */
+  pictures?: string[];
+}
+
+/** A file Claude put in front of you; with `picture`, one to see. */
+export interface ShownFile {
+  name: string;
+  picture?: string;
 }
 
 export type ConversationItem =
   /** What you wrote: a message, a command (/compact) or a line for the shell (! ls). */
-  | { kind: 'you'; text: string; at?: number; images?: number; command?: boolean }
+  | { kind: 'you'; text: string; at?: number; pictures?: string[]; command?: boolean }
   | { kind: 'claude'; text: string; at?: number; plan?: boolean }
   /** What Claude asked you with choices, and what you chose. */
   | { kind: 'question'; text: string; at?: number; answer?: string }
+  /** The files Claude sent you, with its words about them. */
+  | { kind: 'shown'; text: string; files: ShownFile[]; at?: number }
   /** The tool calls between two texts. */
   | { kind: 'work'; steps: ConversationStep[]; at?: number }
   /** Said by Claude Code, not by you or Claude: work in the background that ended, an error of the API. */

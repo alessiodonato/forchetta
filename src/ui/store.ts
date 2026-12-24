@@ -237,6 +237,10 @@ function without<T>(map: ReadonlyMap<string, T>, ids: readonly string[]): Readon
   return left;
 }
 
+/** The pictures of the conversations kept by the page: each can be of some hundreds of KB. */
+const PICTURES_KEPT = 60;
+const PICTURE_WAIT_MS = 20_000;
+
 export class Store {
   state: UiState = { agents: new Map(), connected: false, ready: false, visible: true, panes: emptyPanes(), shells: new Map(), compressed: new Set(), conversations: new Map(), settings: { replace: 'lru', arricurdaiNotes: false }, crews: [], automations: [], templates: [], roles: [], customSkills: [], prompts: [] };
   /** Sends a message to the daemon (set by the connection). */
@@ -511,6 +515,10 @@ export class Store {
     }
     if (message.type === 'files') {
       if (this.state.files?.agentId === message.agentId) this.set({ files: { agentId: message.agentId, list: message.files } });
+      return;
+    }
+    if (message.type === 'picture') {
+      this.picturesAsked.get(`${message.agentId} ${message.key} ${message.id}`)?.(message.data);
       return;
     }
     if (message.type === 'conversation') {
@@ -1329,6 +1337,36 @@ export class Store {
   readingEarlier(agentId: string): boolean {
     const asked = this.asked.get(agentId);
     return Boolean(asked?.earlier || asked?.more);
+  }
+
+  /** The pictures the page has, the last ones seen last; a promise for those on their way. */
+  private readonly pictures = new Map<string, Promise<string | undefined>>();
+  private readonly picturesAsked = new Map<string, (data: string | undefined) => void>();
+
+  /** A picture of a conversation, as an address for an <img>; undefined when it is not there any more. */
+  picture(agentId: string, key: string, id: string): Promise<string | undefined> {
+    const name = `${agentId} ${key} ${id}`;
+    const had = this.pictures.get(name);
+    if (had) {
+      this.pictures.delete(name);
+      this.pictures.set(name, had);
+      return had;
+    }
+    const asked = new Promise<string | undefined>((resolve) => {
+      const done = (data: string | undefined): void => {
+        clearTimeout(timer);
+        this.picturesAsked.delete(name);
+        // Asked again the next time it is on screen.
+        if (!data) this.pictures.delete(name);
+        resolve(data);
+      };
+      const timer = setTimeout(done, PICTURE_WAIT_MS, undefined);
+      this.picturesAsked.set(name, done);
+      if (this.send({ type: 'picture', agentId, key, id }) === false) done(undefined);
+    });
+    this.pictures.set(name, asked);
+    if (this.pictures.size > PICTURES_KEPT) this.pictures.delete(this.pictures.keys().next().value!);
+    return asked;
   }
 
   private readonly reading = new Set<string>();

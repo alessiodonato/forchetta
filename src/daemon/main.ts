@@ -838,6 +838,7 @@ function main(): void {
         throw error;
       }
     },
+    onPicture: (agentId, key, id) => conversations.picture(agentId, key, id),
     onSubagent: async (agentId, key) => {
       const agent = registry.agents.get(agentId);
       const subagent = agent?.subagents?.find((candidate) => subagentKey(candidate) === key);

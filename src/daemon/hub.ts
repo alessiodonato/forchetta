@@ -125,6 +125,8 @@ export type ServerMessage =
   | { type: 'subagent'; now: number; agentId: string; key: string; steps: SubagentStep[]; model?: string; skipped?: number; note?: string }
   /** What changed in the conversation of a session, for the compressed view of its pane. */
   | ({ type: 'conversation'; now: number; agentId: string } & ConversationUpdate)
+  /** A picture of that conversation, as a data: address; without `data` it is not there any more. */
+  | { type: 'picture'; now: number; agentId: string; key: string; id: string; data?: string }
   /** A message of the compressed view was taken into the queue of its session, or why not. */
   | { type: 'said'; now: number; agentId: string; ok: boolean; error?: string }
   /** A session waits for you, seems stuck or ended with an error: the app shows a notification of macOS. */
@@ -166,6 +168,8 @@ export type ClientMessage =
   | { type: 'subagent'; agentId: string; key: string }
   /** The conversation of a session, from what the page has of it; `earlier`: more of its start too. */
   | { type: 'conversation'; agentId: string; key?: string; version?: number; earlier?: boolean }
+  /** One of its pictures, by the id its item gave: the page never names a file. */
+  | { type: 'picture'; agentId: string; key: string; id: string }
   /** replaces: the session moved to another folder, which closes once this one has started (daemon/moves.ts); force: also with work of it under way. */
   | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean; agent?: string; replaces?: string; force?: boolean }
   | { type: 'team'; agentId: string; team: unknown }
@@ -324,6 +328,8 @@ export interface HubOptions {
   /** The changes of a session, read when its panel opens. */
   onFiles?: (agentId: string) => Promise<FileChange[]>;
   /** The transcript of a subagent, read when its panel shows it and again as it works. */
+  /** A picture of that conversation. */
+  onPicture?: (agentId: string, key: string, id: string) => Promise<string | undefined>;
   /** The conversation of a session (daemon/conversation.ts), from what the page already has. */
   onConversation?: (agentId: string, known: { key?: string; version?: number; earlier?: boolean }) => Promise<ConversationUpdate>;
   onSubagent?: (agentId: string, key: string) => Promise<{ steps: SubagentStep[]; model?: string; skipped?: number; note?: string }>;
@@ -734,6 +740,10 @@ export class Hub {
             (update) => this.send(ws, { type: 'conversation', now: Date.now(), agentId, ...update }),
             (error: unknown) => this.send(ws, { type: 'conversation', now: Date.now(), agentId, ...noConversation(`The conversation could not be read: ${String(error)}`) }),
           );
+        } else if (message.type === 'picture' && typeof message.agentId === 'string' && typeof message.key === 'string' && typeof message.id === 'string' && this.options.onPicture) {
+          const { agentId, key, id } = message;
+          const answer = (data?: string): void => this.send(ws, { type: 'picture', now: Date.now(), agentId, key, id, ...(data ? { data } : {}) });
+          void this.options.onPicture(agentId, key, id).then(answer, () => answer());
         } else if (message.type === 'subagent' && typeof message.agentId === 'string' && typeof message.key === 'string' && this.options.onSubagent) {
           const agentId = message.agentId;
           const key = message.key;

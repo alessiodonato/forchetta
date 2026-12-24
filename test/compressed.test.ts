@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Agent, QueuedCommand } from '../src/shared/agent.ts';
 import type { ConversationItem } from '../src/shared/conversation.ts';
 import type { ClientMessage, ServerMessage } from '../src/daemon/hub.ts';
+import { picturesOf } from '../src/ui/Picture.tsx';
 import { Store } from '../src/ui/store.ts';
 import { commandOf, pendingMessages } from '../src/ui/Write.tsx';
 
@@ -94,6 +95,32 @@ describe('the compressed view in the page', () => {
     store.compress('s', true);
     store.apply({ type: 'removed', now: 0, ids: ['s'] } as unknown as ServerMessage);
     expect(store.state.compressed.size).toBe(0);
+  });
+});
+
+describe('the pictures of the compressed view', () => {
+  it('asks for a picture once, and again only for one that did not come', async () => {
+    const { store, sent } = page();
+    const first = store.picture('s', 'k', '0');
+    expect(store.picture('s', 'k', '0')).toBe(first);
+    expect(sent.filter((message) => message.type === 'picture')).toEqual([{ type: 'picture', agentId: 's', key: 'k', id: '0' }]);
+    store.apply({ type: 'picture', now: 0, agentId: 's', key: 'k', id: '0', data: 'data:image/png;base64,AAAA' });
+    expect(await first).toBe('data:image/png;base64,AAAA');
+    expect(store.picture('s', 'k', '0')).toBe(first);
+
+    const gone = store.picture('s', 'k', '1');
+    store.apply({ type: 'picture', now: 0, agentId: 's', key: 'k', id: '1' });
+    expect(await gone).toBeUndefined();
+    void store.picture('s', 'k', '1');
+    expect(sent.filter((message) => message.type === 'picture')).toHaveLength(3);
+    store.apply({ type: 'picture', now: 0, agentId: 's', key: 'k', id: '1' });
+  });
+
+  it('knows the pictures of each item, with what they are of', () => {
+    expect(picturesOf({ kind: 'work', steps: [{ label: 'Read a.png', family: 'read', pictures: ['0'] }, { label: 'Bash ls', family: 'shell' }] })).toEqual([{ id: '0', label: 'Read a.png' }]);
+    expect(picturesOf({ kind: 'shown', text: '', files: [{ name: 'b.png', picture: '1' }, { name: 'c.md' }] })).toEqual([{ id: '1', label: 'b.png' }]);
+    expect(picturesOf({ kind: 'you', text: 'look', pictures: ['2'] })).toEqual([{ id: '2', label: 'Your picture' }]);
+    expect(picturesOf({ kind: 'claude', text: 'hello' })).toEqual([]);
   });
 });
 

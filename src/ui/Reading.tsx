@@ -1,11 +1,12 @@
 import { memo } from 'preact/compat';
-import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { Agent } from '../shared/agent.ts';
 import { type ConversationItem, type ConversationStep, workSummary } from '../shared/conversation.ts';
 import { activity } from '../shared/present.ts';
 import { ToolIcon } from './icons.tsx';
 import { Markdown } from './Markdown.tsx';
 import { PermissionPrompt } from './Permission.tsx';
+import { Picture, type PictureRef, type Pictures, PictureViewer, picturesOf } from './Picture.tsx';
 import { onTerminalFontSize, terminalFontSize } from './prefs.ts';
 import type { Ask } from './Commands.tsx';
 import type { Store } from './store.ts';
@@ -25,9 +26,12 @@ const SOON_MS = 700;
 const LINES_SHOWN = 12;
 const CHARS_SHOWN = 1_200;
 
+/** How many of the pictures Claude looked at are shown for each piece of work. */
+const PICTURES_SHOWN = 4;
+
 const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-function You({ item }: { item: Extract<ConversationItem, { kind: 'you' }> }) {
+function You({ item, pictures }: { item: Extract<ConversationItem, { kind: 'you' }>; pictures: Pictures }) {
   const [all, setAll] = useState(false);
   const start = item.text.split('\n').slice(0, LINES_SHOWN).join('\n').slice(0, CHARS_SHOWN);
   // Not for a line or two.
@@ -35,9 +39,15 @@ function You({ item }: { item: Extract<ConversationItem, { kind: 'you' }> }) {
   return (
     <section class={`read-you${item.command ? ' command' : ''}`} aria-label="You">
       {item.text && <p>{long && !all ? `${start.trimEnd()}…` : item.text}</p>}
-      {(item.images || long || item.at) && (
+      {item.pictures && (
+        <div class="read-pictures">
+          {picturesOf(item).map((picture) => (
+            <Picture key={picture.id} picture={picture} pictures={pictures} />
+          ))}
+        </div>
+      )}
+      {(long || item.at) && (
         <p class="read-meta">
-          {item.images ? <span>{item.images === 1 ? 'with an image' : `with ${item.images} images`}</span> : null}
           {long && (
             <button type="button" class="link" onClick={() => setAll(!all)}>
               {all ? 'show less' : 'show all'}
@@ -50,8 +60,13 @@ function You({ item }: { item: Extract<ConversationItem, { kind: 'you' }> }) {
   );
 }
 
-function Work({ steps }: { steps: readonly ConversationStep[] }) {
+function Work({ item, pictures }: { item: Extract<ConversationItem, { kind: 'work' }>; pictures: Pictures }) {
+  const steps: readonly ConversationStep[] = item.steps;
   const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  // What it looked at: the last ones, those nearest to what it says next.
+  const seen = picturesOf(item);
+  const shown = all ? seen : seen.slice(-PICTURES_SHOWN);
   const failed = steps.filter((step) => step.error).length;
   return (
     <section class="read-work">
@@ -62,6 +77,18 @@ function Work({ steps }: { steps: readonly ConversationStep[] }) {
         {workSummary(steps)}
         {failed > 0 && <span class="read-failed"> · {failed} failed</span>}
       </button>
+      {seen.length > 0 && (
+        <div class="read-pictures">
+          {shown.length < seen.length && (
+            <button type="button" class="read-button" onClick={() => setAll(true)}>
+              {seen.length - shown.length} more
+            </button>
+          )}
+          {shown.map((picture) => (
+            <Picture key={picture.id} picture={picture} pictures={pictures} />
+          ))}
+        </div>
+      )}
       {open && (
         <ul>
           {steps.map((step, index) => (
@@ -87,10 +114,10 @@ function Work({ steps }: { steps: readonly ConversationStep[] }) {
 }
 
 /** One thing said or done. Drawn again only when it changes: a conversation has hundreds. */
-const Item = memo(function Item({ item }: { item: ConversationItem }) {
+const Item = memo(function Item({ item, pictures }: { item: ConversationItem; pictures: Pictures }) {
   switch (item.kind) {
     case 'you':
-      return <You item={item} />;
+      return <You item={item} pictures={pictures} />;
     case 'claude':
       return (
         <section class={`read-claude${item.plan ? ' plan' : ''}`} aria-label={item.plan ? 'The plan of Claude' : 'Claude'}>
@@ -107,7 +134,17 @@ const Item = memo(function Item({ item }: { item: ConversationItem }) {
         </section>
       );
     case 'work':
-      return <Work steps={item.steps} />;
+      return <Work item={item} pictures={pictures} />;
+    case 'shown':
+      return (
+        <section class="read-shown" aria-label="Sent by Claude">
+          {item.text && <Markdown text={item.text} />}
+          {picturesOf(item).map((picture) => (
+            <Picture key={picture.id} picture={picture} pictures={pictures} large />
+          ))}
+          {item.files.some((file) => !file.picture) && <p class="read-notice">{item.files.flatMap((file) => (file.picture ? [] : [file.name])).join(' · ')}</p>}
+        </section>
+      );
     case 'notice':
       return <p class="read-notice">◷ {item.text}</p>;
     case 'break':
@@ -133,6 +170,10 @@ interface Props {
 export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach, onTerminal }: Props) {
   const view = store.state.conversations.get(agent.id);
   const body = useRef<HTMLDivElement>(null);
+  const root = useRef<HTMLDivElement>(null);
+  /** The picture seen large. */
+  const [large, setLarge] = useState<PictureRef | undefined>(undefined);
+  const pictures = useMemo<Pictures>(() => ({ load: (id) => store.picture(agent.id, view?.key ?? '', id), open: setLarge }), [agent.id, view?.key]);
   const atBottom = useRef(true);
   /** The height before the earlier part came: what you were reading stays where it was. */
   const before = useRef<{ height: number; top: number } | undefined>(undefined);
@@ -173,13 +214,30 @@ export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach,
     if (focusKey >= 0 && !writable) body.current?.focus({ preventScroll: true });
   }, [focusKey]);
 
+  // What grows by itself (a picture that is not there, a pane made narrower) does not take the end out of sight.
+  const column = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!column.current) return;
+    const watch = new ResizeObserver(() => atBottom.current && toEnd());
+    watch.observe(column.current);
+    return () => watch.disconnect();
+  }, []);
+  /** Back from a picture: a click does not give the focus to its button in every browser, and the keyboard would be nowhere. */
+  const closePicture = (): void => {
+    setLarge(undefined);
+    setTimeout(() => {
+      if (document.activeElement && document.activeElement !== document.body) return;
+      (root.current?.querySelector('textarea') ?? body.current)?.focus({ preventScroll: true });
+    });
+  };
+
   const toEnd = (): void => {
     const element = body.current;
     if (element) element.scrollTop = element.scrollHeight;
   };
   const asks = agent.state === 'waiting' && !agent.permission;
   return (
-    <div class="reading" style={{ fontSize: `${size + 1}px` }} onMouseDown={onUse}>
+    <div class="reading" ref={root} style={{ fontSize: `${size + 1}px` }} onMouseDown={onUse}>
       <div
         class="read-body"
         ref={body}
@@ -192,7 +250,7 @@ export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach,
           if (atBottom.current && behind) setBehind(false);
         }}
       >
-        <div class="read-column">
+        <div class="read-column" ref={column}>
           {view?.earlier && (
             <button
               type="button"
@@ -210,7 +268,7 @@ export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach,
           {!view && <p class="files-note">Reading the conversation…</p>}
           {view?.note && <p class="files-note">{view.note}</p>}
           {view && !view.note && view.items.length === 0 && <p class="files-note">Nothing said yet.</p>}
-          {view?.items.map((item, index) => <Item key={`${view.key} ${index}`} item={item} />)}
+          {view?.items.map((item, index) => <Item key={`${view.key} ${index}`} item={item} pictures={pictures} />)}
           <Pending agent={agent} store={store} messages={pending} onTerminal={onTerminal} />
         </div>
       </div>
@@ -219,6 +277,7 @@ export function Reading({ agent, store, focusKey, ended, onUse, onAsk, onAttach,
           ↓ to the end
         </button>
       )}
+      {large && <PictureViewer picture={large} all={view?.items.flatMap(picturesOf) ?? []} pictures={pictures} onClose={closePicture} />}
       <footer class="read-foot" data-asks={asks || undefined}>
         {agent.permission && !ended ? (
           <PermissionPrompt agent={agent} store={store} />
