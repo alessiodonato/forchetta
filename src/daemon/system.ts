@@ -77,19 +77,22 @@ export function setupChecks(inputs: SystemInputs, platform: Platform | undefined
     }
   }
   const statusLine = Boolean(settings && isOurStatusLine(settings.statusLine));
+  // In place and turned off: Claude Code runs no hook then, nor the status line. Installing them again changes nothing,
+  // so there is no command to copy. From 2.1.353 no .claude/settings.json of a project turns them on again.
+  const off = settings?.disableAllHooks === true;
   return [
     {
       id: 'hooks',
-      ok: hooksOk,
+      ok: hooksOk && !off,
       label: `Hooks in ${file}`,
-      detail: hooksOk ? 'installed, for this copy of Forchetta' : nodeGone ? `their Node.js is not there any more: ${tilde(nodeGone)}` : settings ? 'missing, or of another copy of Forchetta' : `${file} is not valid JSON`,
+      detail: hooksOk ? (off ? 'installed, but turned off: take "disableAllHooks": true out of this file' : 'installed, for this copy of Forchetta') : nodeGone ? `their Node.js is not there any more: ${tilde(nodeGone)}` : settings ? 'missing, or of another copy of Forchetta' : `${file} is not valid JSON`,
       ...(hooksOk ? {} : { fix: 'forchetta hooks install' }),
     },
     {
       id: 'statusline',
-      ok: statusLine,
+      ok: statusLine && !off,
       label: 'Status line',
-      detail: statusLine ? 'gives the context, the cost and the limits of each session' : 'without it, context and cost come from arricurdAI, if you use it',
+      detail: statusLine && off ? 'turned off with the hooks, by "disableAllHooks"' : statusLine ? 'gives the context, the cost and the limits of each session' : 'without it, context and cost come from arricurdAI, if you use it',
       ...(statusLine ? {} : { fix: 'forchetta hooks install' }),
     },
     // Windows has none: each session has a host of its own, with the terminals below.
@@ -122,7 +125,9 @@ export function setupChecks(inputs: SystemInputs, platform: Platform | undefined
         ? 'the hooks reach the daemon'
         : inputs.sessions === 0
           ? 'no session yet'
-          : 'none yet: sessions started before the hooks were installed send none (start them again)',
+          : off
+            ? 'none: the hooks are turned off'
+            : 'none yet: sessions started before the hooks were installed send none (start them again)',
     },
   ];
 }

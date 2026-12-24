@@ -8,6 +8,8 @@ import { appOfThisForchetta, openAgentFile, openAgentPlist, opensAtLogin, setOpe
 import { opensAtSignIn, setOpensAtSignIn, signInShortcut, startMenuShortcut } from '../src/daemon/sign-in.ts';
 import { editableSettings, optionalFeatures, setupChecks, type SystemInputs } from '../src/daemon/system.ts';
 import { DEFAULT_CONFIG } from '../src/shared/config.ts';
+import { hookTargets } from '../src/shared/hook-targets.ts';
+import { withForchettaHooks } from '../src/shared/settings.ts';
 import { cleanSettings, compareVersions, needsRestart, newerThanTested, TESTED_CLAUDE } from '../src/shared/system.ts';
 import { tempDir } from './helpers.ts';
 
@@ -166,6 +168,21 @@ describe('the checklist of the first start', () => {
     expect(checks.find((check) => check.id === 'events')).toMatchObject({ ok: true, detail: 'no session yet' });
     expect(setupChecks(inputs({ sessions: 2 })).find((check) => check.id === 'events')).toMatchObject({ ok: false });
     expect(setupChecks(inputs({ settingsText: '{ nope' })).find((check) => check.id === 'hooks')).toMatchObject({ ok: false, detail: expect.stringContaining('not valid JSON') });
+  });
+  it('hooks in place but turned off by disableAllHooks are not fine, and installing them again is not the way', () => {
+    const installed = { ...withForchettaHooks({}, hookTargets(DEFAULT_CONFIG)).settings, statusLine: { type: 'command', command: '/x/Forchetta/bin/forchetta-statusline 47821' } };
+    const check = (id: string, extra: Record<string, unknown>) =>
+      setupChecks(inputs({ settingsText: JSON.stringify({ ...installed, ...extra }), sessions: 2 }), 'macos', () => true).find((candidate) => candidate.id === id);
+    expect(check('hooks', {})).toMatchObject({ ok: true });
+    expect(check('statusline', {})).toMatchObject({ ok: true });
+    expect(check('hooks', { disableAllHooks: false })).toMatchObject({ ok: true });
+    const off = check('hooks', { disableAllHooks: true });
+    expect(off).toMatchObject({ ok: false, detail: expect.stringContaining('"disableAllHooks": true') });
+    expect(off?.fix).toBeUndefined();
+    expect(check('statusline', { disableAllHooks: true })).toMatchObject({ ok: false });
+    expect(check('events', { disableAllHooks: true })).toMatchObject({ ok: false, detail: 'none: the hooks are turned off' });
+    // Not installed at all: that comes first, with its command.
+    expect(setupChecks(inputs({ settingsText: '{"disableAllHooks":true}' })).find((candidate) => candidate.id === 'hooks')).toMatchObject({ ok: false, fix: 'forchetta hooks install' });
   });
   it('the optional features say why they are off and how to turn them on', () => {
     const features = optionalFeatures(inputs());

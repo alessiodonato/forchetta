@@ -578,7 +578,13 @@ export function App({ store }: { store: Store }) {
       )}
       {state.ready && hooksMissing && panel !== 'settings' && agents.length > 0 && (
         <p class="notice" role="status">
-          The hooks of Forchetta are not in place: the sessions send no events. <CopyCommand command="forchetta hooks install" />{' '}
+          {hooksMissing.fix ? (
+            <>
+              The hooks of Forchetta are not in place: the sessions send no events. <CopyCommand command={hooksMissing.fix} />{' '}
+            </>
+          ) : (
+            <>The sessions send no events. {hooksMissing.label}: {hooksMissing.detail}. </>
+          )}
           <button type="button" class="quiet" onClick={() => toggle('settings')}>
             Settings
           </button>
