@@ -1,0 +1,218 @@
+import { memo } from 'preact/compat';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import type { Agent } from '../shared/agent.ts';
+import { type ConversationItem, type ConversationStep, workSummary } from '../shared/conversation.ts';
+import { activity } from '../shared/present.ts';
+import { ToolIcon } from './icons.tsx';
+import { Markdown } from './Markdown.tsx';
+import { PermissionPrompt } from './Permission.tsx';
+import { onTerminalFontSize, terminalFontSize } from './prefs.ts';
+import type { Store } from './store.ts';
+
+// The compressed view of a pane: the conversation of its session to read, over its terminal. Your messages, the answers
+// of Claude laid out, and the tool calls between them in one line that opens. The terminal stays under it, as large as
+// it was (its size is the one of tmux), and is one click away: it is where you write, and answer its questions.
+
+/** How often it is asked whether there is more, while Claude works and while it does not: the daemon only looks at a size. */
+const WORKING_MS = 1_500;
+const RESTING_MS = 6_000;
+/** And once this long after an event: the last words of a turn are written as it ends. */
+const SOON_MS = 700;
+/** How much of a message of yours is shown before "show all": what you paste can be long. */
+const LINES_SHOWN = 12;
+const CHARS_SHOWN = 1_200;
+
+const clock = (at: number): string => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+function You({ item }: { item: Extract<ConversationItem, { kind: 'you' }> }) {
+  const [all, setAll] = useState(false);
+  const start = item.text.split('\n').slice(0, LINES_SHOWN).join('\n').slice(0, CHARS_SHOWN);
+  // Not for a line or two.
+  const long = item.text.length > start.length + 200;
+  return (
+    <section class={`read-you${item.command ? ' command' : ''}`} aria-label="You">
+      {item.text && <p>{long && !all ? `${start.trimEnd()}…` : item.text}</p>}
+      {(item.images || long || item.at) && (
+        <p class="read-meta">
+          {item.images ? <span>{item.images === 1 ? 'with an image' : `with ${item.images} images`}</span> : null}
+          {long && (
+            <button type="button" class="link" onClick={() => setAll(!all)}>
+              {all ? 'show less' : 'show all'}
+            </button>
+          )}
+          {item.at ? <time dateTime={new Date(item.at).toISOString()}>{clock(item.at)}</time> : null}
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Work({ steps }: { steps: readonly ConversationStep[] }) {
+  const [open, setOpen] = useState(false);
+  const failed = steps.filter((step) => step.error).length;
+  return (
+    <section class="read-work">
+      <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span class="read-fold" aria-hidden="true">
+          {open ? '▾' : '▸'}
+        </span>
+        {workSummary(steps)}
+        {failed > 0 && <span class="read-failed"> · {failed} failed</span>}
+      </button>
+      {open && (
+        <ul>
+          {steps.map((step, index) => (
+            <li key={index} class={`sub-tool${step.error ? ' failed' : ''}`}>
+              <span class="icon">
+                <ToolIcon family={step.family} />
+              </span>
+              <span class="sub-tool-label" title={step.label}>
+                {step.label}
+              </span>
+              {step.result && (
+                <span class="sub-tool-result" title={step.result}>
+                  {step.error ? 'error: ' : ''}
+                  {step.result}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** One thing said or done. Drawn again only when it changes: a conversation has hundreds. */
+const Item = memo(function Item({ item }: { item: ConversationItem }) {
+  switch (item.kind) {
+    case 'you':
+      return <You item={item} />;
+    case 'claude':
+      return (
+        <section class={`read-claude${item.plan ? ' plan' : ''}`} aria-label={item.plan ? 'The plan of Claude' : 'Claude'}>
+          {item.plan && <p class="sub-step-head">Plan</p>}
+          <Markdown text={item.text} />
+        </section>
+      );
+    case 'question':
+      return (
+        <section class="read-question" aria-label="A question of Claude">
+          <p class="sub-step-head">Claude asked</p>
+          <p>{item.text}</p>
+          {item.answer && <p class="read-answer">→ {item.answer}</p>}
+        </section>
+      );
+    case 'work':
+      return <Work steps={item.steps} />;
+    case 'notice':
+      return <p class="read-notice">◷ {item.text}</p>;
+    case 'break':
+      return (
+        <p class="read-break">
+          <span>{item.text}</span>
+        </p>
+      );
+  }
+});
+
+export function Reading({ agent, store, focusKey, ended, onUse, onTerminal }: { agent: Agent; store: Store; focusKey: number; ended: boolean; onUse: () => void; onTerminal: () => void }) {
+  const view = store.state.conversations.get(agent.id);
+  const body = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  /** The height before the earlier part came: what you were reading stays where it was. */
+  const before = useRef<{ height: number; top: number } | undefined>(undefined);
+  const [behind, setBehind] = useState(false);
+  // As large as you chose the text of the terminals.
+  const [size, setSize] = useState(terminalFontSize);
+  useEffect(() => onTerminalFontSize(setSize), []);
+  const busy = agent.state === 'working' || agent.state === 'compacting' || agent.state === 'starting';
+
+  // At each event of the session, and every so often: the last words of an answer come with no event after them.
+  useEffect(() => {
+    store.readConversation(agent.id);
+    const soon = setTimeout(() => store.readConversation(agent.id), SOON_MS);
+    return () => clearTimeout(soon);
+  }, [agent.id, agent.state, agent.lastEvent.at]);
+  useEffect(() => {
+    if (ended) return;
+    const timer = setInterval(() => !document.hidden && store.readConversation(agent.id), busy ? WORKING_MS : RESTING_MS);
+    return () => clearInterval(timer);
+  }, [agent.id, busy, ended]);
+
+  useLayoutEffect(() => {
+    const element = body.current;
+    if (!element) return;
+    if (before.current && element.scrollHeight !== before.current.height) {
+      element.scrollTop = before.current.top + element.scrollHeight - before.current.height;
+      before.current = undefined;
+    } else if (atBottom.current) element.scrollTop = element.scrollHeight;
+    else setBehind(true);
+  }, [view]);
+  // The pane you chose has the keyboard: the arrows scroll it.
+  useEffect(() => {
+    if (focusKey >= 0) body.current?.focus({ preventScroll: true });
+  }, [focusKey]);
+
+  const toEnd = (): void => {
+    const element = body.current;
+    if (element) element.scrollTop = element.scrollHeight;
+  };
+  const asks = agent.state === 'waiting' && !agent.permission;
+  return (
+    <div class="reading" style={{ fontSize: `${size + 1}px` }} onMouseDown={onUse}>
+      <div
+        class="read-body"
+        ref={body}
+        tabIndex={0}
+        role="region"
+        aria-label="The conversation"
+        onScroll={(event) => {
+          const element = event.currentTarget;
+          atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 60;
+          if (atBottom.current && behind) setBehind(false);
+        }}
+      >
+        <div class="read-column">
+          {view?.earlier && (
+            <button
+              type="button"
+              class="read-button read-earlier"
+              disabled={store.readingEarlier(agent.id)}
+              onClick={() => {
+                const element = body.current;
+                if (element) before.current = { height: element.scrollHeight, top: element.scrollTop };
+                store.readConversation(agent.id, true);
+              }}
+            >
+              {store.readingEarlier(agent.id) ? 'Reading…' : 'Show earlier messages'}
+            </button>
+          )}
+          {!view && <p class="files-note">Reading the conversation…</p>}
+          {view?.note && <p class="files-note">{view.note}</p>}
+          {view && !view.note && view.items.length === 0 && <p class="files-note">Nothing said yet.</p>}
+          {view?.items.map((item, index) => <Item key={`${view.key} ${index}`} item={item} />)}
+        </div>
+      </div>
+      {behind && (
+        <button type="button" class="read-button read-to-end" onClick={toEnd}>
+          ↓ to the end
+        </button>
+      )}
+      <footer class="read-foot" data-asks={asks || undefined}>
+        {agent.permission && !ended ? (
+          <PermissionPrompt agent={agent} store={store} />
+        ) : (
+          <>
+            <span class="read-now" role="status">
+              {ended ? 'Session ended' : asks ? 'Claude is waiting for you: answer in the terminal' : busy ? activity(agent) || 'Working…' : 'At rest'}
+            </span>
+            <button type="button" class={`read-button${asks ? ' now' : ''}`} onClick={onTerminal}>
+              {ended ? 'the terminal' : 'write in the terminal'}
+            </button>
+          </>
+        )}
+      </footer>
+    </div>
+  );
+}

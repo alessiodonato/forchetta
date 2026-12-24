@@ -73,6 +73,8 @@ import { addArtifact, mergeArtifacts } from '../shared/artifacts.ts';
 import { artifactsInTranscript } from './transcript-artifacts.ts';
 import { promptEndingIn, transcriptTail } from './prompt-ending.ts';
 import { anySubagentActive, applySubagentHook, checkSubagents, readSubagentThread } from './subagents.ts';
+import { Conversations } from './conversation.ts';
+import { noConversation } from '../shared/conversation.ts';
 import { applyBackgroundHook } from './in-background.ts';
 import { Moves, spawnInPlace } from './moves.ts';
 import { sameTokens, subagentKey, sumTokens } from '../shared/present.ts';
@@ -234,6 +236,8 @@ function main(): void {
   // Sessions going in circles: the same call failing the same way, again and again (daemon/loops.ts).
   const loops = new Loops();
   const conflicts = new Conflicts();
+  /** The conversations open to read, without their terminal. */
+  const conversations = new Conversations();
   // .forchetta/ of the repositories: the parts of the guard on or off there, the rules of their teams.
   const repoConfig = new RepoConfig(log);
   const rootOf = (dir: string | undefined): string | undefined => (dir ? (conflicts.repoOf(dir) ?? dir) : undefined);
@@ -411,6 +415,7 @@ function main(): void {
       attention.forget(ids);
       scheduled?.forget(ids);
       for (const id of ids) conflicts.forget(id);
+      for (const id of ids) conversations.forget(id);
       for (const id of ids) tokensCountedAt.delete(id);
       for (const id of ids) {
         ledger.forget(id);
@@ -822,6 +827,17 @@ function main(): void {
       if (result && !result.ok) log(`command refused: ${result.error}`);
     },
     onFiles: (agentId) => changesOf(conflicts.filesOf(agentId), patches.byFile(agentId)),
+    onConversation: async (agentId, known) => {
+      const agent = registry.agents.get(agentId);
+      if (!agent) return noConversation('This session is gone.');
+      if (!agent.transcriptPath) return noConversation('Nothing to read yet: the conversation shows here from its first message.');
+      try {
+        return await conversations.read(agentId, agent.transcriptPath, agent.cwd, known);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return noConversation('Nothing to read yet: the conversation shows here from its first message.');
+        throw error;
+      }
+    },
     onSubagent: async (agentId, key) => {
       const agent = registry.agents.get(agentId);
       const subagent = agent?.subagents?.find((candidate) => subagentKey(candidate) === key);

@@ -7,6 +7,7 @@ import type { Agent, GuardHold, SubagentStep, UsageLimits } from '../shared/agen
 import { displayName } from '../shared/agent.ts';
 import { addArtifact, artifactOf } from '../shared/artifacts.ts';
 import { cleanCrewSpec, reportsOf, templateOf } from '../shared/crew.ts';
+import { noConversation } from '../shared/conversation.ts';
 import { subagentKey } from '../shared/present.ts';
 import { tmuxSessionName } from '../shared/tmux.ts';
 import { Attention } from '../daemon/attention.ts';
@@ -123,6 +124,8 @@ export class DemoDaemon {
   private nextPid = 51_000;
   private readonly notices = new Map<string, { commandId: string; paths: Set<string> }>();
   /** The transcripts of the subagents, by agent and subagent key. */
+  /** What the compressed view of each session was last given, to know when there is more. */
+  private readonly conversations = new Map<string, { text: string; version: number }>();
   private readonly threads = new Map<string, { steps: SubagentStep[]; model?: string }>();
   private conflictsTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -231,6 +234,17 @@ export class DemoDaemon {
         this.registry.touch(agent);
       },
       onFiles: (agentId) => changesOf(this.conflicts.filesOf(agentId), this.patches.byFile(agentId)),
+      onConversation: async (agentId, known) => {
+        const claude = this.claudes.get(agentId);
+        if (!claude) return noConversation('Nothing to read yet: the conversation shows here from its first message.');
+        const items = claude.conversation();
+        const now = JSON.stringify(items);
+        const had = this.conversations.get(agentId);
+        const version = had ? had.version + (had.text === now ? 0 : 1) : 1;
+        this.conversations.set(agentId, { text: now, version });
+        const same = known.key === claude.sessionId && known.version === version;
+        return { key: claude.sessionId, version, since: same ? version : 0, total: items.length, items: same ? [] : items.map((item, index) => [index, item]) };
+      },
       onSubagent: async (agentId, key) => {
         const thread = this.threads.get(`${agentId}:${key}`);
         return thread ? { steps: thread.steps, model: thread.model } : { steps: [], note: 'Its transcript is not there yet: it shows with its first step.' };

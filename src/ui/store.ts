@@ -1,4 +1,5 @@
 import type { Agent, ClaudeUpdateInfo, FileChange, RecallMatch, SessionColor, SubagentStep, TodayInfo, UsageLimits } from '../shared/agent.ts';
+import { type ConversationView, withUpdate } from '../shared/conversation.ts';
 import { resultAt } from '../shared/present.ts';
 import { subagentActive, subagentKey } from '../shared/present.ts';
 import type { FolderList } from '../daemon/folder-list.ts';
@@ -50,6 +51,10 @@ export interface UiState {
   files?: { agentId: string; list?: FileChange[] };
   /** The panel of the subagents of a session: the one chosen, and its transcript once the daemon read it. */
   subagents?: { agentId: string; key?: string; thread?: SubagentThreadView };
+  /** The sessions shown to read, without their terminal (Reading.tsx); what was read of them; and whether this daemon can. */
+  compressed: ReadonlySet<string>;
+  conversations: ReadonlyMap<string, ConversationView>;
+  canCompress?: boolean;
   /** The search in earlier sessions: the one asked last, and its answer once it came. */
   recall?: { id: number; project: string; query: string; busy: boolean; sessions?: number; matches?: RecallMatch[]; error?: string };
   /**
@@ -220,8 +225,14 @@ export interface SessionPreset {
 /** What an action says when the daemon was not there to take it. */
 export const NOT_SENT = 'not sent: the daemon of Forchetta is not connected (the page reconnects by itself; try again in a moment)';
 
+function without<T>(map: ReadonlyMap<string, T>, ids: readonly string[]): ReadonlyMap<string, T> {
+  const left = new Map(map);
+  for (const id of ids) left.delete(id);
+  return left;
+}
+
 export class Store {
-  state: UiState = { agents: new Map(), connected: false, ready: false, visible: true, panes: emptyPanes(), shells: new Map(), settings: { replace: 'lru', arricurdaiNotes: false }, crews: [], automations: [], templates: [], roles: [], customSkills: [], prompts: [] };
+  state: UiState = { agents: new Map(), connected: false, ready: false, visible: true, panes: emptyPanes(), shells: new Map(), compressed: new Set(), conversations: new Map(), settings: { replace: 'lru', arricurdaiNotes: false }, crews: [], automations: [], templates: [], roles: [], customSkills: [], prompts: [] };
   /** Sends a message to the daemon (set by the connection). */
   /** Sends a message to the daemon (connection.ts); false when it could not go. */
   send: (message: ClientMessage) => boolean = () => false;
@@ -486,6 +497,19 @@ export class Store {
       if (this.state.files?.agentId === message.agentId) this.set({ files: { agentId: message.agentId, list: message.files } });
       return;
     }
+    if (message.type === 'conversation') {
+      const { agentId } = message;
+      const asked = this.asked.get(agentId);
+      this.asked.delete(agentId);
+      if (!this.state.compressed.has(agentId)) return;
+      const had = this.state.conversations.get(agentId);
+      const view = withUpdate(had, message);
+      // From a version this page does not have: the whole, again.
+      if (!view) this.set({ conversations: without(this.state.conversations, [agentId]) });
+      else if (view !== had || asked?.earlier) this.set({ conversations: new Map(this.state.conversations).set(agentId, view) });
+      if (!view || asked?.more) this.readConversation(agentId, asked?.more);
+      return;
+    }
     if (message.type === 'subagent') {
       const reading = `${message.agentId} ${message.key}`;
       const again = this.readAgain.has(reading);
@@ -508,7 +532,9 @@ export class Store {
         // A new connection: the reads asked on the old one get no answer.
         this.reading.clear();
         this.readAgain.clear();
+        this.asked.clear();
         agents.clear();
+        extra.canCompress = message.conversations === true;
         for (const agent of message.agents) agents.set(agent.id, agent);
         extra.settings = message.settings;
         extra.today = message.today;
@@ -541,6 +567,10 @@ export class Store {
         break;
       case 'removed':
         for (const id of message.ids) agents.delete(id);
+        if (message.ids.some((id) => this.state.compressed.has(id))) {
+          extra.compressed = new Set([...this.state.compressed].filter((id) => !message.ids.includes(id)));
+          extra.conversations = without(this.state.conversations, message.ids);
+        }
         break;
     }
     // A pane whose agent went away closes; one whose session ended stays, showing its last screen.
@@ -1203,6 +1233,42 @@ export class Store {
 
   closeSubagents(): void {
     if (this.state.subagents) this.set({ subagents: undefined });
+  }
+
+  /** The conversations asked and not answered yet: whether for more of their start, or whether to ask that next. */
+  private readonly asked = new Map<string, { at: number; earlier: boolean; more?: boolean }>();
+
+  /** The conversation of a session in place of its terminal, or its terminal again. */
+  compress(agentId: string, on: boolean): void {
+    if (this.state.compressed.has(agentId) === on) return;
+    const compressed = new Set(this.state.compressed);
+    if (on) compressed.add(agentId);
+    else compressed.delete(agentId);
+    this.set({ compressed, ...(on ? {} : { conversations: without(this.state.conversations, [agentId]) }) });
+  }
+
+  /** Asks the daemon what changed in the conversation of a session: one request at a time. */
+  readConversation(agentId: string, earlier = false): void {
+    const asked = this.asked.get(agentId);
+    // An answer that never came does not stop the view for good.
+    if (asked && Date.now() - asked.at < 20_000) {
+      // For what changed: the start of it is asked after the answer.
+      if (earlier && !asked.earlier) {
+        asked.more = true;
+        this.set({});
+      }
+      return;
+    }
+    const view = this.state.conversations.get(agentId);
+    this.asked.set(agentId, { at: Date.now(), earlier });
+    const sent = this.send({ type: 'conversation', agentId, ...(view ? { key: view.key, version: view.version } : {}), ...(earlier ? { earlier: true } : {}) });
+    if (sent === false) this.asked.delete(agentId);
+    else if (earlier) this.set({});
+  }
+
+  readingEarlier(agentId: string): boolean {
+    const asked = this.asked.get(agentId);
+    return Boolean(asked?.earlier || asked?.more);
   }
 
   private readonly reading = new Set<string>();

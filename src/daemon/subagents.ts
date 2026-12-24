@@ -323,10 +323,10 @@ type Entry = { type?: unknown; timestamp?: unknown; message?: { model?: unknown;
 type Part = { type?: unknown; text?: unknown; id?: unknown; name?: unknown; input?: unknown; tool_use_id?: unknown; content?: unknown; is_error?: unknown };
 
 const longText = (value: string): string => (value.length <= STEP_TEXT_MAX ? value : `${value.slice(0, STEP_TEXT_MAX - 1).trimEnd()}…`);
-const isReminder = (value: string): boolean => value.trimStart().startsWith('<system-reminder>');
+export const isReminder = (value: string): boolean => value.trimStart().startsWith('<system-reminder>');
 
 /** A notice of Claude Code about work in the background (<task-notification>): its summary, or its status. */
-function noticeOf(value: string): string | undefined {
+export function noticeOf(value: string): string | undefined {
   if (!value.includes('<task-notification>')) return undefined;
   const summary = /<summary>([\s\S]*?)<\/summary>/.exec(value)?.[1]?.trim();
   const status = /<status>([\s\S]*?)<\/status>/.exec(value)?.[1]?.trim();
@@ -341,7 +341,7 @@ const messageText = (value: string): string =>
     .trim();
 
 /** The text of a tool result: a string, or the text parts of a list. */
-function resultText(content: unknown): string | undefined {
+export function resultText(content: unknown): string | undefined {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return undefined;
   const parts = (content as Part[]).filter((part) => part.type === 'text' && typeof part.text === 'string').map((part) => part.text as string);

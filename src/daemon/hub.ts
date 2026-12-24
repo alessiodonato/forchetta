@@ -6,6 +6,7 @@ import type { Agent, ClaudeUpdateInfo, FileChange, RecallMatch, SubagentStep, To
 import type { AutomationView } from '../shared/automation.ts';
 import type { Place } from '../shared/order.ts';
 import type { ScheduledTask } from '../shared/scheduled.ts';
+import { type ConversationUpdate, noConversation } from '../shared/conversation.ts';
 import type { ShellInfo, ShellKind } from '../shared/shells.ts';
 import type { LostSession } from '../shared/reopen.ts';
 import type { RestartsInfo } from '../shared/restarts.ts';
@@ -28,7 +29,7 @@ import type { UpdateInfo } from '../shared/updates.ts';
 // Only the page of the daemon may connect: the Origin must be the daemon itself and the token must match.
 
 export type ServerMessage =
-  | { type: 'hello'; now: number; agents: Agent[]; settings: UiSettings; today?: TodayInfo; crews?: CrewSummary[]; templates?: CrewTemplate[]; roles?: RolePreset[]; skills?: SkillInfo[]; claudeUpdate?: ClaudeUpdateInfo; prompts?: QuickPrompt[]; limits?: UsageLimits; guardStats?: GuardStatsInfo; system?: SystemInfo; automations?: AutomationView[]; reopen?: LostSession[]; restarts?: RestartsInfo; order?: Place[]; shells?: { kinds: ShellKind[]; waiting: ShellInfo[] }; scheduled?: ScheduledTask[]; updates?: UpdateInfo }
+  | { type: 'hello'; now: number; agents: Agent[]; settings: UiSettings; today?: TodayInfo; crews?: CrewSummary[]; templates?: CrewTemplate[]; roles?: RolePreset[]; skills?: SkillInfo[]; claudeUpdate?: ClaudeUpdateInfo; prompts?: QuickPrompt[]; limits?: UsageLimits; guardStats?: GuardStatsInfo; system?: SystemInfo; automations?: AutomationView[]; reopen?: LostSession[]; restarts?: RestartsInfo; order?: Place[]; shells?: { kinds: ShellKind[]; waiting: ShellInfo[] }; scheduled?: ScheduledTask[]; updates?: UpdateInfo; conversations?: boolean }
   /** A new version of Forchetta, an update under way, or how it went. */
   | { type: 'updates'; now: number; updates: UpdateInfo }
   /** The scheduled tasks of the Claude desktop app, read again or after a run moved. */
@@ -122,6 +123,8 @@ export type ServerMessage =
   | { type: 'files'; now: number; agentId: string; files: FileChange[] }
   /** The transcript of a subagent, for the window that asked: its steps, or why there are none. */
   | { type: 'subagent'; now: number; agentId: string; key: string; steps: SubagentStep[]; model?: string; skipped?: number; note?: string }
+  /** What changed in the conversation of a session, for the compressed view of its pane. */
+  | ({ type: 'conversation'; now: number; agentId: string } & ConversationUpdate)
   /** A session waits for you, seems stuck or ended with an error: the app shows a notification of macOS. */
   | { type: 'notify'; now: number; agentId: string; kind: 'waiting' | 'stall' | 'error' | 'free' | 'loop' | 'budget' | 'approval' | 'delivered' | 'auto' | 'held' | 'moved'; title: string; body: string };
 
@@ -157,6 +160,8 @@ export type ClientMessage =
   | { type: 'files'; agentId: string }
   /** The transcript of a subagent of a session, by its key (shared/present.ts, subagentKey). */
   | { type: 'subagent'; agentId: string; key: string }
+  /** The conversation of a session, from what the page has of it; `earlier`: more of its start too. */
+  | { type: 'conversation'; agentId: string; key?: string; version?: number; earlier?: boolean }
   /** replaces: the session moved to another folder, which closes once this one has started (daemon/moves.ts); force: also with work of it under way. */
   | { type: 'spawn'; cwd: string; prompt?: string; model?: string; mode?: string; worktree?: string | boolean; agent?: string; replaces?: string; force?: boolean }
   | { type: 'team'; agentId: string; team: unknown }
@@ -314,6 +319,8 @@ export interface HubOptions {
   /** The changes of a session, read when its panel opens. */
   onFiles?: (agentId: string) => Promise<FileChange[]>;
   /** The transcript of a subagent, read when its panel shows it and again as it works. */
+  /** The conversation of a session (daemon/conversation.ts), from what the page already has. */
+  onConversation?: (agentId: string, known: { key?: string; version?: number; earlier?: boolean }) => Promise<ConversationUpdate>;
   onSubagent?: (agentId: string, key: string) => Promise<{ steps: SubagentStep[]; model?: string; skipped?: number; note?: string }>;
   /** "back to the end" in a pane scrolled back in tmux. */
   onScrollEnd?: (agentId: string) => void;
@@ -406,6 +413,7 @@ export class Hub {
       shells: this.options.shells?.(),
       scheduled: this.options.scheduled?.(),
       updates: this.options.updates?.(),
+      conversations: this.options.onConversation ? true : undefined,
     });
     this.updateWatched();
     ws.on('message', (data) => {
@@ -707,6 +715,17 @@ export class Hub {
           void this.options.onFiles(agentId).then(
             (files) => this.send(ws, { type: 'files', now: Date.now(), agentId, files }),
             (error: unknown) => this.options.log(`changes of ${agentId}: ${String(error)}`, 'warn'),
+          );
+        } else if (message.type === 'conversation' && typeof message.agentId === 'string' && this.options.onConversation) {
+          const agentId = message.agentId;
+          const known = {
+            ...(typeof message.key === 'string' ? { key: message.key } : {}),
+            ...(typeof message.version === 'number' ? { version: message.version } : {}),
+            ...(message.earlier === true ? { earlier: true } : {}),
+          };
+          void this.options.onConversation(agentId, known).then(
+            (update) => this.send(ws, { type: 'conversation', now: Date.now(), agentId, ...update }),
+            (error: unknown) => this.send(ws, { type: 'conversation', now: Date.now(), agentId, ...noConversation(`The conversation could not be read: ${String(error)}`) }),
           );
         } else if (message.type === 'subagent' && typeof message.agentId === 'string' && typeof message.key === 'string' && this.options.onSubagent) {
           const agentId = message.agentId;

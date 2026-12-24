@@ -8,7 +8,9 @@ import { ArtifactsButton } from './Artifacts.tsx';
 import { carriesFiles, uploadAttachment } from './attach.ts';
 import { FilesButton } from './Files.tsx';
 import { useFold } from './fold.ts';
+import { ViewIcon } from './icons.tsx';
 import { PaneMenu } from './PaneMenu.tsx';
+import { Reading } from './Reading.tsx';
 import { SubagentsButton } from './Subagents.tsx';
 import { SelectionMenu } from './SelectionMenu.tsx';
 import { ShellButton } from './ShellButton.tsx';
@@ -54,6 +56,8 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
   /** One after the other, each path pasted when its file is saved; what fails is said, and the others go on. */
   const attach = async (files: File[]): Promise<void> => {
     if (!canAttach || files.length === 0) return;
+    // Their paths go into the prompt, which is in the terminal.
+    store.compress(agent.id, false);
     const failed: string[] = [];
     for (const [index, file] of files.entries()) {
       const name = file.name || 'the image';
@@ -80,8 +84,22 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
   // Text put into the prompt from the menu of a selection: the keyboard comes here, to finish the question.
   const inserted = store.state.inserted?.agentId === agent.id ? store.state.inserted.at : undefined;
   useEffect(() => {
-    if (inserted !== undefined) (body.current?.querySelector('.xterm-helper-textarea') as HTMLElement | null)?.focus();
+    if (inserted === undefined) return;
+    store.compress(agent.id, false);
+    (body.current?.querySelector('.xterm-helper-textarea') as HTMLElement | null)?.focus();
   }, [inserted]);
+  // The conversation to read, over the terminal: which stays there, of the same size, and takes no keys.
+  const compressed = store.state.canCompress === true && store.state.compressed.has(agent.id);
+  const was = useRef(compressed);
+  useEffect(() => {
+    if (was.current && !compressed) (body.current?.querySelector('.xterm-helper-textarea') as HTMLElement | null)?.focus();
+    was.current = compressed;
+  }, [compressed]);
+  /** The commands whose answer is drawn in the terminal bring it back. */
+  const askFor = (next: Ask): void => {
+    if (next === 'btw') store.compress(agent.id, false);
+    setAsk(next);
+  };
   // The color of the session tints its terminal, and the pane around it.
   const color = agent.team?.color;
   return (
@@ -125,17 +143,29 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
                   attach…
                 </button>
               )}
-              {!ended && <CommandButtons agent={agent} store={store} onAsk={setAsk} />}
+              {!ended && <CommandButtons agent={agent} store={store} onAsk={askFor} />}
             </>
           )}
         </div>
+        {store.state.canCompress && (
+          <button
+            type="button"
+            class="pane-view"
+            aria-pressed={compressed}
+            aria-label="Compressed view"
+            title={compressed ? 'Expanded: back to the terminal' : 'Compressed: the conversation to read, without the terminal'}
+            onClick={() => store.compress(agent.id, !compressed)}
+          >
+            <ViewIcon compressed={compressed} />
+          </button>
+        )}
         <PaneMenu
           agent={agent}
           store={store}
           ended={ended}
           folded={fold >= FOLD_ACTIONS}
           withShown={fold >= FOLD_SHOWN}
-          onAsk={setAsk}
+          onAsk={askFor}
           onAttach={canAttach ? choose : undefined}
           onLarge={onToLarge ? () => onToLarge(agent.id) : undefined}
           onMove={!ended && canMove(agent) ? () => store.requestMove(agent.id) : undefined}
@@ -156,7 +186,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
           <GuardLines agent={agent} store={store} />
         </div>
       )}
-      {agent.scrolledBack && !ended && (
+      {agent.scrolledBack && !ended && !compressed && (
         <p class="pane-scrolled" role="status">
           <span>Scrolled back in the history: the keys go to tmux, not to Claude.</span>
           <button
@@ -215,23 +245,26 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
           void attach([...(event.dataTransfer?.files ?? [])]);
         }}
       >
-        <TerminalView
-          agentId={agent.id}
-          color={color}
-          hosted={store.state.system?.platform === 'windows'}
-          focusKey={focusKey}
-          onUse={() => {
-            onUse(agent.id);
-            // Typing or clicking in the terminal closes the menu of a selection.
-            if (store.state.selection?.agentId === agent.id) store.closeSelection();
-          }}
-          onStatus={setStatus}
-          onDragStart={() => store.selectionStart(agent.id)}
-          onDragEnd={(place) => store.selectionEnd(agent.id, place)}
-          onSelectText={(text, place) => store.showSelection(agent.id, text, place)}
-          pasteRef={paste}
-          onPasteFiles={canAttach ? (files) => void attach(files) : undefined}
-        />
+        <div class="pane-terminal" inert={compressed}>
+          <TerminalView
+            agentId={agent.id}
+            color={color}
+            hosted={store.state.system?.platform === 'windows'}
+            focusKey={compressed ? -1 : focusKey}
+            onUse={() => {
+              onUse(agent.id);
+              // Typing or clicking in the terminal closes the menu of a selection.
+              if (store.state.selection?.agentId === agent.id) store.closeSelection();
+            }}
+            onStatus={setStatus}
+            onDragStart={() => store.selectionStart(agent.id)}
+            onDragEnd={(place) => store.selectionEnd(agent.id, place)}
+            onSelectText={(text, place) => store.showSelection(agent.id, text, place)}
+            pasteRef={paste}
+            onPasteFiles={canAttach ? (files) => void attach(files) : undefined}
+          />
+        </div>
+        {compressed && <Reading agent={agent} store={store} focusKey={focusKey} ended={ended} onUse={() => onUse(agent.id)} onTerminal={() => store.compress(agent.id, false)} />}
         {dropping && <p class="pane-drop">Drop to attach: the path goes into the prompt</p>}
         {selection && (
           // Over the terminal, with its coordinates: the menu opens where the mouse was let go.
@@ -239,7 +272,7 @@ export function Pane({ agent, area, focusKey, now, store, onClose, onUse, onToLa
             <SelectionMenu key={selection.at} agent={agent} selection={selection} store={store} />
           </div>
         )}
-        {ended && <p class="pane-note">Session ended. The pane shows its last screen.</p>}
+        {ended && !compressed && <p class="pane-note">Session ended. The pane shows its last screen.</p>}
         {!ended && status === 'lost' && <p class="pane-note">Lost the connection to the daemon: close the pane and open it again.</p>}
       </div>
     </section>

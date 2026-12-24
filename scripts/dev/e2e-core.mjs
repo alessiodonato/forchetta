@@ -308,6 +308,22 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
       await until(() => t.state(a) === 'idle', 10_000);
     }
     check('the box knows the file', Boolean(await until(() => t.agents.get(a)?.filesChanged === 1, 5000)), t.agents.get(a)?.filesChanged);
+    // The compressed view reads the transcript, a file whose shape Claude Code can change: here it is said at once.
+    const conversation = async (known = {}) => {
+      const from = t.messages.length;
+      t.send({ type: 'conversation', agentId: a, ...known });
+      return until(() => t.messages.slice(from).find((message) => message.type === 'conversation' && message.agentId === a), 10_000);
+    };
+    const said = (update, kind, words) => Boolean(update?.items.some(([, item]) => item.kind === kind && item.text.includes(words)));
+    let talk;
+    const readable = await until(async () => {
+      talk = await conversation();
+      const wrote = talk?.items.some(([, item]) => item.kind === 'work' && item.steps.some((step) => step.family === 'edit' && step.result));
+      return said(talk, 'you', 'say hello') && said(talk, 'claude', 'You said') && said(talk, 'claude', 'done:') && wrote;
+    }, 10_000);
+    check('its conversation can be read: what you wrote, the answers, the work', Boolean(readable), JSON.stringify(talk ?? 'no answer').slice(0, 600));
+    const nothing = await conversation({ key: talk?.key, version: talk?.version });
+    check('and then only what is new', nothing?.items.length === 0 && nothing.total === talk?.total, JSON.stringify(nothing ?? 'no answer').slice(0, 300));
     // Then a no from the box, in a session of its own (the screen of this one is looked at again after the daemon comes
     // back): nothing is written, the turn stops there, the box says so, and the next prompt is a turn as any other.
     // (Claude Code tells the model its own words for a tool refused, not those of the hook: DENIED.)

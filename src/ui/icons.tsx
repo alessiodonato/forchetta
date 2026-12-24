@@ -19,6 +19,15 @@ export function ToolIcon({ family }: { family: ToolFamily }) {
   );
 }
 
+/** The two views of a pane: the lines of a conversation, to go to it; a prompt, to go back to the terminal. */
+export function ViewIcon({ compressed }: { compressed: boolean }) {
+  return (
+    <svg class="glyph" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+      <path d={compressed ? 'M3 4.5l3.5 3.5L3 11.5M8.5 11.5H13' : 'M7 3.5h6M3 6.75h10M3 10h10M3 13.25h6'} />
+    </svg>
+  );
+}
+
 export function Check() {
   return (
     <svg class="check" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">

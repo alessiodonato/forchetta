@@ -5730,3 +5730,386 @@ body.reordering * {
 .pane-ask .confirm-text {
   flex: 1 1 220px;
 }
+
+/* ——— The compressed view of a pane: its conversation to read (Reading.tsx) ——— */
+
+.pane-terminal {
+  width: 100%;
+  height: 100%;
+}
+
+.pane-view {
+  -webkit-appearance: none;
+  appearance: none;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  padding: 3px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.pane-view:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
+.pane-view[aria-pressed='true'] {
+  background: var(--claude-soft);
+  color: var(--claude);
+}
+
+/* Over the terminal, which stays under it at its size. */
+.reading {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  background: var(--terminal);
+  line-height: 1.55;
+}
+
+.read-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  outline: none;
+  overflow-anchor: none;
+}
+
+.read-column {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-sizing: border-box;
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 18px 20px 24px;
+}
+
+.read-column > * {
+  min-width: 0;
+  margin: 0;
+}
+
+.read-you,
+.read-claude,
+.read-question {
+  -webkit-user-select: text;
+  user-select: text;
+  cursor: text;
+  overflow-wrap: anywhere;
+}
+
+.read-you {
+  align-self: flex-end;
+  max-width: 86%;
+  padding: 9px 13px;
+  border-radius: 12px;
+  background: rgba(var(--tint), 0.09);
+}
+
+.read-you + .read-you {
+  margin-top: -6px;
+}
+
+.read-you p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.read-you.command > p:first-child {
+  font: 0.9em/1.5 var(--mono);
+}
+
+.read-you .read-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 2px 10px;
+  margin-top: 3px;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.reading .link {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-decoration: underline;
+  color: var(--claude);
+  cursor: pointer;
+}
+
+.read-claude.plan,
+.read-question {
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+}
+
+.read-question p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.read-question .sub-step-head {
+  margin-bottom: 6px;
+}
+
+.read-question .read-answer {
+  margin-top: 6px;
+  color: var(--text-2);
+}
+
+/* The work between two texts: one quiet line. */
+.read-work > button {
+  -webkit-appearance: none;
+  appearance: none;
+  max-width: 100%;
+  padding: 2px 8px 2px 4px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: 12px/1.5 var(--ui);
+  text-align: left;
+  color: var(--text-3);
+  cursor: pointer;
+}
+
+.read-work > button:hover {
+  background: rgba(var(--tint), 0.07);
+  color: var(--text-2);
+}
+
+.read-fold {
+  display: inline-block;
+  width: 14px;
+}
+
+.read-failed {
+  color: var(--red);
+}
+
+.read-work ul {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 6px 0 0 10px;
+  padding: 2px 0 2px 12px;
+  border-left: 1px solid var(--line-strong);
+  list-style: none;
+}
+
+.read-notice {
+  font: 11.5px/1.5 var(--mono);
+  overflow-wrap: anywhere;
+  color: var(--text-3);
+}
+
+.read-break {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+
+.read-break::before,
+.read-break::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.read-earlier {
+  align-self: center;
+}
+
+.read-to-end {
+  position: absolute;
+  right: 18px;
+  bottom: 52px;
+  box-shadow: 0 2px 10px var(--shadow);
+}
+
+.read-foot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 12px 7px 20px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+
+.read-foot > .permission {
+  flex: 1;
+  min-width: 0;
+}
+
+.read-now {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--text-3);
+}
+
+.read-foot[data-asks] .read-now {
+  white-space: normal;
+  color: var(--accent);
+}
+
+.read-button {
+  -webkit-appearance: none;
+  appearance: none;
+  flex: none;
+  padding: 3px 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  background: var(--surface);
+  font: 12px/1.5 var(--ui);
+  color: var(--text-2);
+  cursor: pointer;
+}
+
+.read-button:hover:not(:disabled) {
+  border-color: var(--claude);
+  color: var(--text);
+}
+
+.read-button.now {
+  border-color: var(--claude-strong);
+  background: var(--claude-strong);
+  color: #fff;
+}
+
+/* An answer laid out (Markdown.tsx). */
+.md > * {
+  margin: 0;
+}
+
+.md > * + * {
+  margin-top: 0.75em;
+}
+
+.md :is(h3, h4, h5, h6) {
+  margin: 0;
+  line-height: 1.35;
+  font-weight: 650;
+}
+
+.md > * + :is(h3, h4, h5, h6) {
+  margin-top: 1.3em;
+}
+
+.md .md-h1 {
+  font-size: 1.32em;
+}
+
+.md .md-h2 {
+  font-size: 1.18em;
+}
+
+.md .md-h3 {
+  font-size: 1.06em;
+}
+
+.md .md-h4 {
+  font-size: 1em;
+  color: var(--text-2);
+}
+
+.md :is(ul, ol) {
+  padding-left: 1.6em;
+}
+
+.md li {
+  margin: 0.28em 0 0;
+}
+
+.md li > :is(ul, ol, p, pre, blockquote, .md-table) {
+  margin: 0.4em 0 0;
+}
+
+.md li.md-task {
+  list-style: none;
+}
+
+.md .md-check {
+  display: inline-block;
+  width: 1.4em;
+  margin-left: -1.4em;
+  color: var(--text-3);
+}
+
+.md a {
+  color: var(--claude);
+  cursor: pointer;
+}
+
+.md :not(pre) > code {
+  padding: 0.1em 0.35em;
+  border-radius: 4px;
+  background: rgba(var(--tint), 0.1);
+  font: 0.88em var(--mono);
+}
+
+.md pre {
+  padding: 10px 13px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: rgba(var(--tint), 0.05);
+  font: 0.86em/1.5 var(--mono);
+}
+
+.md pre code {
+  font: inherit;
+  white-space: pre;
+}
+
+.md blockquote {
+  padding-left: 12px;
+  border-left: 3px solid var(--line-strong);
+  color: var(--text-2);
+}
+
+.md hr {
+  height: 1px;
+  border: 0;
+  background: var(--line);
+}
+
+.md-table {
+  overflow-x: auto;
+}
+
+.md table {
+  border-collapse: collapse;
+  font-size: 0.94em;
+}
+
+.md :is(th, td) {
+  padding: 6px 14px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: break-word;
+}
+
+.md th {
+  border-bottom-color: var(--line-strong);
+  font-weight: 600;
+  color: var(--text-2);
+}

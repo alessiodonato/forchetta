@@ -4,6 +4,8 @@
 // project for real (in memory), asks the guard before it writes, asks for permission before a command that
 // deletes, answers /btw, /compact and /clear, starts a subagent, and in a team sends and answers requests.
 
+import { toolLabel } from '../daemon/labels.ts';
+import type { ConversationItem } from '../shared/conversation.ts';
 import { hunks } from './diff.ts';
 import { readText, putFile, existsSync } from './shims/fs.ts';
 import { HOME } from './shims/os.ts';
@@ -72,7 +74,7 @@ const C = {
 const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 type Entry =
-  | { kind: 'prompt'; text: string }
+  | { kind: 'prompt'; text: string; at?: number }
   | { kind: 'tool'; name: string; arg: string; result?: string; error?: boolean; running?: boolean }
   | { kind: 'text'; text: string }
   | { kind: 'note'; text: string };
@@ -105,6 +107,13 @@ export interface ClaudeInit {
 }
 
 const MODEL_IDS: Record<string, string> = { opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5', fable: 'claude-fable-5-2' };
+
+/** An answer as the terminal draws it: its Markdown, without the marks. */
+const withoutMarks = (text: string): string =>
+  text
+    .replace(/^```.*\n?/gm, '')
+    .replace(/^\| --- .*\n/gm, '')
+    .replace(/\*\*|`/g, '');
 
 export class FakeClaude {
   readonly id: string;
@@ -226,10 +235,27 @@ export class FakeClaude {
         ];
       }
       case 'text':
-        return ['', ...this.wrap(entry.text, size - 2).map((line, index) => `${index === 0 ? '⏺ ' : '  '}${line}`)];
+        return ['', ...this.wrap(withoutMarks(entry.text), size - 2).map((line, index) => `${index === 0 ? '⏺ ' : '  '}${line}`)];
       case 'note':
         return ['', ...this.wrap(entry.text, size - 2).map((line) => `${C.gray}  ${line}${C.fg}`)];
     }
+  }
+
+  /** The conversation for the compressed view: what is on its screen, as the real daemon reads it from a transcript. */
+  conversation(): ConversationItem[] {
+    const items: ConversationItem[] = [];
+    for (const entry of this.entries) {
+      if (entry.kind === 'prompt') items.push({ kind: 'you', text: entry.text, ...(entry.at ? { at: entry.at } : {}), ...(entry.text.startsWith('/') ? { command: true } : {}) });
+      else if (entry.kind === 'text') items.push({ kind: 'claude', text: entry.text });
+      else if (entry.kind === 'note') items.push(/compacted|Interrupted/.test(entry.text) ? { kind: 'break', text: entry.text.replace(/^✻ | \(ctrl.*$/g, '') } : { kind: 'notice', text: entry.text });
+      else {
+        let work = items.at(-1);
+        if (work?.kind !== 'work') items.push((work = { kind: 'work', steps: [] }));
+        const family = entry.name === 'Explore' ? 'agent' : toolLabel(entry.name, {}).family;
+        work.steps.push({ label: `${entry.name} ${entry.arg}`, family, ...(entry.result ? { result: entry.result } : {}), ...(entry.error ? { error: true } : {}) });
+      }
+    }
+    return items;
   }
 
   private inputText(): string {
@@ -412,7 +438,7 @@ export class FakeClaude {
         this.draw();
         continue;
       }
-      this.entries.push({ kind: 'prompt', text: prompt });
+      this.entries.push({ kind: 'prompt', text: prompt, at: Date.now() });
       this.busySince = Date.now();
       this.busyWord = 'Thinking';
       this.interrupted = false;
@@ -733,7 +759,22 @@ export class FakeClaude {
     await this.bash('npm test -- api', '✓ test/api.test.ts (12 tests)\n12 passed', 22_000);
     await this.edit('src/api.ts', (text) => text.replace('  return http.orders(client);', '  return retry(() => http.orders(client));'));
     await this.bash('npm test -- api', '✓ test/api.test.ts (12 tests)\n12 passed', 2600);
-    return 'Retries are in: getOrder and listOrders in src/api.ts try a failed call 3 times, with a growing pause. The tests pass.';
+    return [
+      'Retries are in: `getOrder` and `listOrders` in `src/api.ts` try a failed call **3 times**, with a growing pause. The tests pass.',
+      '',
+      '| Attempt | Pause before it |',
+      '| --- | --- |',
+      '| 1 | none |',
+      '| 2 | 200 ms |',
+      '| 3 | 400 ms |',
+      '',
+      '- An answer that is an error of yours (a 404) is **not** tried again.',
+      '- To change how many times:',
+      '',
+      '```ts',
+      'withRetry(() => http.get(path), { attempts: 5 })',
+      '```',
+    ].join('\n');
   }
 
   private async rateLimit(resumed: boolean): Promise<string> {
