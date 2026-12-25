@@ -66,7 +66,7 @@ So there's no worktree to set up: one folder, one set of dependencies, one dev s
 
 Every Claude Code session on your Mac shows up by itself, wherever you started it: the Terminal, iTerm, your editor. Same CLI, same settings, same hooks of yours. Each box tells you what the session is doing, how full its context is and what it costs, and turns amber when it waits for you.
 
-Answer a permission from the box. Click it, and its terminal opens next to the others. A notification tells you when a session waits for you, or seems stuck. Start a session with `forchetta run claude`, or from the app, and Forchetta can also type commands into it. After a restart of the Mac, it reopens your sessions, each on its conversation. [The window in the manual](https://forchetta.dev/manual.html#window).
+Answer a permission from the box. Click it, and its terminal opens next to the others; or switch it to the compressed view, which has only the conversation, with its pictures and a field to write. A notification tells you when a session waits for you, or seems stuck. Start a session with `forchetta run claude`, or from the app, and Forchetta can also type commands into it. After a restart of the Mac, it reopens your sessions, each on its conversation. [The window in the manual](https://forchetta.dev/manual.html#window).
 
 ## Install
 

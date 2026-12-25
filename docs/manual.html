@@ -352,6 +352,22 @@ forchetta setup</pre>
           <li>macOS 12 has the ⏺ of Claude Code only as a color emoji, two cells wide: there the panes show it as ●. Only the drawing changes.</li>
         </ul>
 
+        <h3 id="compressed">Compressed: the conversation to read</h3>
+        <p>The button next to the <span class="ui">⋯</span> of a pane puts the conversation of its session in place of the terminal: your messages, the answers of Claude laid out, with their tables and their code, and between them one line for the work (<span class="ui">2 commands, 1 read, 1 file changed</span>), which opens on each step. The hooks and the output of the tools stay out of it. The same button brings the terminal back: it was under it all along, and the session does not notice.</p>
+        <figure>
+          <img src="img/compressed.png" width="2800" height="1572" loading="lazy" alt="The pane of shop in the compressed view: a message of yours on the right, one line for the commands and the files changed, the answer of Claude with a table and a block of code, and at the bottom the field to write to Claude.">
+          <figcaption>A session in the compressed view, from the demo in the browser.</figcaption>
+        </figure>
+        <ul>
+          <li><strong>Write from here</strong>: <kbd>Return</kbd> sends, <kbd>Shift</kbd>+<kbd>Return</kbd> starts a new line. Forchetta types the message into the session with the <a href="#queue">checks of a command</a>, except that it does not wait for the turn to end: while Claude works, it reads the message at its next step. Until the conversation has it, the message is dashed, and the line under it says what it waits for. While it waits, <span class="ui">cancel</span> takes it back; if it was not sent, <span class="ui">write it again</span> puts it in the field.</li>
+          <li><code>/compact</code>, <code>/clear</code> and <code>/btw</code> work as the buttons of the box do. Any other command, and a line that starts with <code>!</code>, goes into the prompt of the terminal, not sent: its menu is there.</li>
+          <li><strong>The pictures</strong> of the conversation are in it: those you gave, those Claude looked at (small, the last four of each piece of work, the others with a click) and those it sent you. Click one to see it as large as the window; the arrows go to the others. Of a file that is no longer on the disk, the view says so.</li>
+          <li><strong>Permissions</strong> are answered here, as <a href="#permissions">from the box</a>. A question with choices is answered in the terminal, one click away, and so is <kbd>Esc</kbd>, to interrupt Claude.</li>
+          <li>A long conversation opens at its end; <span class="ui">Show earlier messages</span> reads more of it. The size of the text is that of the terminals.</li>
+          <li>Each pane has its own view, until you load the page again.</li>
+        </ul>
+        <p>The view reads the transcript Claude Code keeps on your computer: nothing more is sent, and Forchetta keeps no copy of it.</p>
+
         <h3 id="shell">A plain terminal</h3>
         <p><span class="ui">shell</span>, in a box or in the header of a pane, opens your shell in the folder of that session, in a pane next to it: to run the tests, look at <code>git log</code>, start what Claude just changed. <span class="ui">+ new › terminal</span> asks which folder. On Windows the buttons are <span class="ui">PowerShell</span> and, when Git for Windows is there, <span class="ui">Git Bash</span>. It is not a session: it has no box, and nothing of Forchetta or of Claude is in its environment.</p>
         <ul>
@@ -403,7 +419,7 @@ forchetta setup</pre>
           <li>with <span class="ui">keep it open</span> ticked, the new session starts next to it, and it goes on.</li>
         </ul>
         <p>Not for the sessions of a team of agents, which end with their team, nor for those outside the tmux of Forchetta.</p>
-        <h3>When a command goes</h3>
+        <h3 id="queue">When a command goes</h3>
         <p>Forchetta types a command as you would, and only when it is safe. Until then it waits in the queue of the session, and the box says why (<span class="ui">queued: /compact · waiting for the turn to end</span>). It goes when:</p>
         <ul>
           <li>the session waits for a new prompt: never into a dialog, where a key could answer for you;</li>

@@ -68,7 +68,7 @@ Così non c'è nessun worktree da preparare: una cartella, una sola installazion
 
 Ogni sessione di Claude Code del tuo Mac compare da sola, ovunque l'hai avviata: nel Terminale, in iTerm, nel tuo editor. Stessa CLI, stesse impostazioni, stessi hook tuoi. Ogni box dice cosa sta facendo la sessione, quanto è pieno il contesto e quanto costa, e diventa ambra quando aspetta te.
 
-Rispondi a un permesso dal box. Cliccalo, e il suo terminale si apre accanto agli altri. Una notifica ti avvisa quando una sessione ti aspetta, o sembra bloccata. Avvia una sessione con `forchetta run claude`, o dall'app, e Forchetta può anche scriverci i comandi. Dopo un riavvio del Mac riapre le tue sessioni, ognuna con la sua conversazione. [La finestra nel manuale](https://forchetta.dev/manual.html#window).
+Rispondi a un permesso dal box. Cliccalo, e il suo terminale si apre accanto agli altri; oppure passa alla vista «Compressed», che mostra solo la conversazione, con le sue immagini e un campo per scrivere. Una notifica ti avvisa quando una sessione ti aspetta, o sembra bloccata. Avvia una sessione con `forchetta run claude`, o dall'app, e Forchetta può anche scriverci i comandi. Dopo un riavvio del Mac riapre le tue sessioni, ognuna con la sua conversazione. [La finestra nel manuale](https://forchetta.dev/manual.html#window).
 
 ## Installazione
 
