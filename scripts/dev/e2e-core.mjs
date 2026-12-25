@@ -561,9 +561,10 @@ export function tester({ platform, claude, home, project, root, env, varDir, api
     await t.connect();
     check('it finds the sessions again', t.agents.get(a)?.state !== 'ended' && t.agents.get(a)?.pid === pid, JSON.stringify({ state: t.state(a), pid: t.agents.get(a)?.pid }));
     const again = (t.again = await t.terminal(a));
-    // Its screen: a host of Windows gives all of it from the start; tmux what is on the screen now, where its status
-    // line is (the first prompt went up out of it long ago).
-    check('and their terminals', Boolean(await until(() => shows(again, platform === 'windows' ? 'say hello' : 'my line '), 8000)), plain(again.text).replace(/\s+/g, ' ').slice(-200));
+    // Its screen as it is now, with its status line; from a host of Windows with its last message too. Not the first one:
+    // Claude Code draws on the alternate screen, which keeps nothing of what went up out of it.
+    const back = () => shows(again, 'my line ') && (platform !== 'windows' || shows(again, 'on two lines'));
+    check('and their terminals', Boolean(await until(back, 8000)), plain(again.text).replace(/\s+/g, ' ').slice(-700));
     t.send({ type: 'ask', agentId: a, text: 'are you still there?' });
     const reached = Boolean(await until(() => api.prompts.some((text) => text.includes('are you still there')), 45_000));
     check('a command of the box reaches it', reached, JSON.stringify(t.agents.get(a)?.commands ?? ''));
