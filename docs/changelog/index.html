@@ -180,6 +180,23 @@
 <p class="sub">The versions that changed what Forchetta does, newest first, with the commits that did it.</p>
 
 <ol class="log">
+  <li id="v0.14.0" class="big">
+    <span class="node" aria-hidden="true"></span>
+    <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.14.0">0.14.0</a></strong><time datetime="2026-12-25">25 Dec 2026</time></p>
+    <div class="what">
+      <h2>The conversation of a session, to read</h2>
+      <p>A button next to the ⋯ of a pane shows only the conversation in place of the terminal: your messages, the answers of Claude laid out, and between them one line for the work, which opens on each step. You write from there too: while Claude works, it reads your message at its next step. The pictures are in it, those you gave, those Claude looked at and those it sent you. The same button brings the terminal back.</p>
+      <p>Also: <code>ws</code> 8.23.4, for CVE-2026-140009, and <code>forchetta doctor</code> says when <code>disableAllHooks</code> turns the hooks off.</p>
+      <p class="more"><a href="../manual.html#compressed">The compressed view, in the manual</a></p>
+      <ul class="commits" aria-label="Commits">
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/f790f77d6b9edb66f77e4bec587ea1dcecd7b869"><code>f790f77</code></a><span>Compressed view: the pictures of the conversation</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/3b6911acf7927f584b027ee5f476669d035ff132"><code>3b6911a</code></a><span>Compressed view: a field to write to Claude, also while it works</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/1345a61b58e15fa4fb7cb4a900478c06e2800d93"><code>1345a61</code></a><span>Compressed view of a pane: the conversation to read, without the terminal</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/c69fd75b5a0d48350e72ecabfa9bf7f0d0bc90c9"><code>c69fd75</code></a><span>Doctor: hooks turned off by disableAllHooks are no longer &quot;installed&quot;</span></li>
+        <li><a href="https://github.com/alessiodonato/forchetta/commit/0dfe895154b1c9ace42f0eedd1121c62eee04667"><code>0dfe895</code></a><span>ws 8.23.4: a flood of pings no longer fills the memory of the daemon</span></li>
+      </ul>
+    </div>
+  </li>
   <li id="v0.13.9">
     <span class="node" aria-hidden="true"></span>
     <p class="version"><strong><a href="https://github.com/alessiodonato/forchetta/releases/tag/v0.13.9">0.13.9</a></strong><time datetime="2026-12-16">16 Dec 2026</time></p>
